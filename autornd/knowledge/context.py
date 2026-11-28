@@ -423,7 +423,8 @@ def _source_records(findings: list) -> list[dict]:
 
 
 def _quote_counts(findings: list) -> dict[str, int]:
-    counts = {"found": 0, "not_found": 0, "unfetched": 0, "too_short": 0}
+    counts = {"found": 0, "not_found": 0, "unfetched": 0, "too_short": 0,
+              "other_part": 0}
     for finding in findings:
         for quote in getattr(finding, "quotes", None) or []:
             counts[quote.status] = counts.get(quote.status, 0) + 1
