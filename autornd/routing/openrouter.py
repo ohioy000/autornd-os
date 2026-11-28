@@ -39,7 +39,15 @@ logger = logging.getLogger(__name__)
 # (docs/reviews/2026-11-17-acceptance-run.md). Five attempts is 30 s of
 # waiting (2, 4, 8, 16). Still bounded, and a 429 is refused before it is
 # read, so nothing is billed for the waiting.
-_RATE_LIMIT_ATTEMPTS = 5
+#
+# 5 -> 7 (2026-11-28, retry wiring): the first hold-out asked again
+# (2026-11-24) still lost 3 units to an upstream 429 after the five attempts,
+# on the answer seat pinned to one provider with fallbacks off, and all three
+# completed when asked again minutes later (the retry check of the same day).
+# Seven attempts is 126 s of waiting (2 to 64), still unbilled, and a small
+# part of the 1,800 s run budget whose watchdog ends the run cleanly if it
+# runs out. The same bound covers the no-choices re-post below.
+_RATE_LIMIT_ATTEMPTS = 7
 _RATE_LIMIT_BACKOFF_S = 2.0
 
 # The transient-TLS retry (the SSLV3_ALERT_BAD_RECORD_MAC
@@ -58,11 +66,21 @@ _TRANSIENT_TLS_BACKOFF_S = 1.0
 # with no answer, 1 unit in 10 where the old run had 4 undelivered units in all. Unlike a 429 the attempt may have been
 # dispatched and billed, so the retry goes through the same reservation path as the transport retries (the
 # failed attempt keeps its own worst case as liability, the retry is re-checked against the ceiling).
-# Three attempts is two retries, 2 s and 4 s of waiting: bounded because a pinned tier cannot fall back and
-# the caller holds a scenario clock. WHETHER A RETRY WITHIN 6 s IS SERVED is not yet measured: the third draw
-# may have been a window longer than that, and the next paid run is what says.
-_GATEWAY_TIMEOUT_ATTEMPTS = 3
-_GATEWAY_TIMEOUT_BACKOFF_S = 2.0
+# Three attempts was two retries, 2 s and 4 s of waiting: bounded because a pinned tier cannot fall back and
+# the caller holds a scenario clock. WHETHER A RETRY WITHIN 6 s IS SERVED was not measured.
+#
+# 3 attempts at 2 s -> 5 attempts at 15 s (2026-11-28, retry wiring), sized from the same run's records
+# (final-runs/firstx, FX-1 and FX-2): the 504s did not come at once but over about 50 minutes, and on one
+# invocation the answer call failed in seven units in a row from 03:44 to 03:58 while the other invocation's
+# calls to the same pin between them were served. Each 504 arrived 16 to 88 s after the call left. So a retry 2 s
+# later lands in the same bad minute; waits of 15, 30, 60 and 120 s (225 s) reach past most of the gaps the run
+# shows, though not the middle of a 14-minute one. Worst case about 225 s of waiting and five attempts of up to
+# 90 s, under 12 minutes, inside the 1,800 s run budget, whose watchdog ends the run cleanly if it runs out.
+# Each failed attempt keeps its worst case as liability, so a full ride costs up to four more answer calls'
+# worst case; the spend ceiling is re-checked before every retry. WHETHER THIS RESCUES A LIVE WINDOW is still
+# not measured: the next run with a 504 in its log is what says.
+_GATEWAY_TIMEOUT_ATTEMPTS = 5
+_GATEWAY_TIMEOUT_BACKOFF_S = 15.0
 # The reservation holder's marker for a retry whose backoff
 # was interrupted before it left this process. Measured
 # 2026-10-10 (the advisor's probe): a cancellation landing

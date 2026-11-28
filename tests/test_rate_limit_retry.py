@@ -311,3 +311,19 @@ class TestTheReasoningOptionIsSentOnlyWhenAsked:
         await client.chat(function="engineering", system_prompt="s",
                           user_message="u")
         assert "reasoning" not in sent[0]
+
+
+@pytest.mark.asyncio
+class TestAnUpstreamShortageIsRiddenOut:
+    """Three units of the 2026-11-24 run ended on an upstream 429 after 30 s of waiting and completed when asked
+    again minutes later."""
+
+    async def test_six_429s_then_a_served_call_delivers(self, monkeypatch, no_sleep):
+        http = _Http([_rate_limited()] * 6 + [_ok()])
+        client = OpenRouterClient(api_key="test")
+        monkeypatch.setattr(client, "_get_client", AsyncMock(return_value=http))
+        out = await client.chat(function="engineering", system_prompt="s",
+                                user_message="u")
+        assert out.content == "{}"
+        assert http.calls == 7
+        assert sum(no_sleep) >= 120, "the waiting must reach about two minutes"
