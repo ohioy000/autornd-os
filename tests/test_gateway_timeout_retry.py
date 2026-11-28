@@ -145,10 +145,11 @@ class TestAGatewayTimeoutIsRetried:
             await _chat(client, model=model, max_tokens=5_000)
         assert http.calls == orm._GATEWAY_TIMEOUT_ATTEMPTS, (
             "a pinned tier cannot fall back, so this must not retry forever")
-        assert no_sleep == [orm._GATEWAY_TIMEOUT_BACKOFF_S,
-                            orm._GATEWAY_TIMEOUT_BACKOFF_S * 2]
-        # every dispatched attempt keeps its own worst case: two booked before a retry, the last by the call site
-        assert client.unreconciled_liability == pytest.approx(0.15, abs=1e-6)
+        assert no_sleep == [orm._GATEWAY_TIMEOUT_BACKOFF_S * 2 ** i
+                            for i in range(orm._GATEWAY_TIMEOUT_ATTEMPTS - 1)]
+        # every dispatched attempt keeps its own worst case: each booked before its retry, the last by the call site
+        assert client.unreconciled_liability == pytest.approx(
+            0.05 * orm._GATEWAY_TIMEOUT_ATTEMPTS, abs=1e-6)
         assert len(client.failed_after_dispatch) == orm._GATEWAY_TIMEOUT_ATTEMPTS
 
     async def test_other_server_errors_are_not_retried(self, monkeypatch, no_sleep):
@@ -240,8 +241,8 @@ class TestAgainstARealServer:
         assert gateway.requests == 3, "the real server was not asked three times"
         assert client.retries_by_kind.get("gateway_timeout") == 2
 
-    async def test_three_real_504s_end_the_unit_after_the_bound(self, monkeypatch):
-        gateway = _LocalGateway([504] * 5)
+    async def test_real_504s_past_the_bound_end_the_unit(self, monkeypatch):
+        gateway = _LocalGateway([504] * (orm._GATEWAY_TIMEOUT_ATTEMPTS + 2))
         monkeypatch.setattr(orm, "_GATEWAY_TIMEOUT_BACKOFF_S", 0.01)
         client = OpenRouterClient(api_key="test", base_url=gateway.url)
         try:
@@ -250,5 +251,31 @@ class TestAgainstARealServer:
         finally:
             await client._client.aclose()
             gateway.close()
-        assert gateway.requests == 3, "a pinned tier cannot fall back: three requests and no more"
+        assert gateway.requests == orm._GATEWAY_TIMEOUT_ATTEMPTS, (
+            "a pinned tier cannot fall back: the bound's requests and no more")
         assert "The operation was aborted" in str(raised.value)
+
+
+@pytest.mark.asyncio
+class TestABadWindowIsRiddenOut:
+    """Sized from the 2026-11-24 run: 504s on one pin came and went over minutes, each 16 to 88 s after the call
+    left, while other calls to the same pin were served. A retry seconds later lands in the same bad minute."""
+
+    async def test_four_504s_in_a_row_then_a_served_call_delivers(self, monkeypatch, no_sleep, rates):
+        http = _Http([_status(504)] * 4 + [_ok()])
+        client = _client_with(http, monkeypatch)
+        model = client.get_model("engineering")
+        rates[model] = (0.0, 1e-5)
+        client.spend_ceiling = 1.0
+        out = await _chat(client, model=model, max_tokens=5_000)
+        assert out.content == "{}"
+        assert http.calls == 5
+
+    async def test_the_waits_reach_minutes_not_seconds(self, monkeypatch, no_sleep):
+        http = _Http([_status(504)] * 10)
+        client = _client_with(http, monkeypatch)
+        with pytest.raises(httpx.HTTPStatusError):
+            await _chat(client)
+        assert sum(no_sleep) >= 200, (
+            f"{sum(no_sleep)} s of waiting does not reach past a bad minute")
+        assert sum(no_sleep) <= 600, "the wait must stay well inside the 1,800 s run budget"

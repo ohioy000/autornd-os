@@ -17,7 +17,7 @@ first for the rules. They stay as they are.
   '$1.355'. **Bar 2 was missed: one confirmation stood beside a wrong year. The preregistration
   holds the release for the owner.** Bar 4 was missed again.
 - The database has numbered migrations and a refusal of a newer database; the rate-limit retry is
-  five attempts; the Docker image has been run with a real key and a signed-in browser; an agent
+  seven attempts (and a 504 five, waiting minutes, not seconds); the Docker image has been run with a real key and a signed-in browser; an agent
   started the project from the README alone and found one real risk (the image carried `.env`),
   now fixed.
 - **0.2.0 is released** (tag `v0.2.0`, 2026-11-17), on the owner's word "Release 0.2.0, limit
