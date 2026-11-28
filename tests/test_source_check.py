@@ -324,7 +324,7 @@ class TestTheRecord:
             "size a radio", [Domain.HARDWARE], client=client,
             risk=RiskLevel.HIGH, grounding_lookup=record)
         assert record["quotes"] == {"found": 1, "not_found": 0, "unfetched": 1,
-                                    "too_short": 0}
+                                    "too_short": 0, "other_part": 0}
         assert "asked_again" not in record and record["found"] == 1
         assert "have answers no passage found in its page backs" not in out
         assert PASSAGE[:40] in out
@@ -1210,3 +1210,45 @@ class TestAHostIsReachedOnIpv4First:
         monkeypatch.undo()
         self._resolve(monkeypatch, ["2001:db8::1"])
         assert asyncio.run(fetch._addresses("example.test")) == ["2001:db8::1"]
+
+
+class TestAPassageOnAPageAboutAnotherPartBacksNothing:
+    """X41 (2026-11-25): the AVR DA family's thermal table was handed on as found for an ATmega328P question.
+    The owner's ruling of 2026-11-28: a passage on a page that names none of the request's parts backs nothing."""
+
+    ATMEGA = "https://ww1.example.com/ATmega328P.txt"
+    AVR_DA = "https://onlinedocs.example.com/avr-da-thermal.txt"
+    ATMEGA_TEXT = ("ATmega328P data sheet. DC Current per I/O Pin 40.0 mA. DC Current VCC and GND Pins 200.0 mA. "
+                   "Operating temperature -40 degC to 85 degC.")
+    AVR_DA_TEXT = ("AVR DA Family, AVR128DA28. Table 37-9. Thermal Resistance Junction to Ambient 60 degC/W for the "
+                   "28-pin PDIP package (SP), 47 degC/W for the 28-pin SOIC package.")
+    REQUEST = "For the ATmega328P in the 28-pin PDIP, what is the junction-to-ambient thermal resistance?"
+
+    async def _finding(self, monkeypatch, stored=None):
+        if stored is not None:
+            monkeypatch.setattr(research, "ingest_text",
+                                lambda text, tag, source="": stored.append(source))
+        monkeypatch.setattr(fetch, "_transport", _served(
+            {self.ATMEGA: _text(self.ATMEGA_TEXT), self.AVR_DA: _text(self.AVR_DA_TEXT)}))
+        finding, = await research_gaps(
+            _client(_documents((self.ATMEGA, "40.0 mA"), (self.AVR_DA, "60 degC/W"))),
+            self.REQUEST, ["The ATmega328P PDIP thermal resistance"])
+        return finding
+
+    async def test_the_other_part_s_passages_are_set_aside_with_the_reason(self, monkeypatch):
+        finding = await self._finding(monkeypatch)
+        by_page = {q.url: q for q in finding.quotes}
+        assert by_page[self.ATMEGA].status == "found"
+        assert by_page[self.AVR_DA].status == "other_part"
+        assert "ATmega328P" in by_page[self.AVR_DA].reason
+
+    async def test_only_the_named_part_s_passage_is_handed_on(self, monkeypatch):
+        text = (await self._finding(monkeypatch)).render()
+        handed, _, aside = text.partition("Pages set aside")
+        assert "40.0 mA" in handed and "60 degC/W" not in handed
+        assert self.AVR_DA in aside
+
+    async def test_the_other_part_s_passage_is_not_stored(self, monkeypatch):
+        stored: list[str] = []
+        await self._finding(monkeypatch, stored)
+        assert self.AVR_DA not in stored and self.ATMEGA in stored

@@ -38,7 +38,7 @@ from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 
 from autornd.config import settings
-from autornd.knowledge.absence import Proof, name_terms, prove, render_proofs
+from autornd.knowledge.absence import Proof, name_terms, other_part, prove, render_proofs
 from autornd.knowledge.fetch import Source, fetch_source
 from autornd.knowledge.store import ingest_text, retrieve
 from autornd.routing.openrouter import BudgetExceeded, extract_json
@@ -360,8 +360,11 @@ class Quote:
 
     `status` is "found" (the passage is in the page fetched), "not_found"
     (the page was read and the passage is not in it), "unfetched" (the page
-    could not be read; `reason` says why) or "too_short" (under
-    MIN_QUOTE_CHARS, so not checked). Found means the words are on the page,
+    could not be read; `reason` says why), "too_short" (under
+    MIN_QUOTE_CHARS, so not checked) or "other_part" (the passage is on the
+    page, and the page names none of the part numbers the request names, so
+    it is about another part and backs nothing: the part check of
+    2026-11-28, knowledge/absence.py). Found means the words are on the page,
     not that the answer follows from them.
     """
 
@@ -448,6 +451,14 @@ class Finding:
         elif unchecked:
             lines.append("No quoted passage was found in its page — treat this "
                          "answer as unverified.")
+        aside: dict[str, str] = {}
+        for q in self.quotes:
+            if q.status == "other_part":
+                aside.setdefault(q.url, q.reason)
+        if aside:
+            lines.append("Pages set aside: each names none of the parts the request names, "
+                         "so it is about another part and backs nothing:")
+            lines += [f"- {url} ({reason})" for url, reason in aside.items()]
         lines += render_proofs(self.proofs)
         return "\n".join(lines)
 
@@ -734,6 +745,7 @@ async def _read_with_readers(client, question: str, pages: dict[str, str],
 async def _read_documents(near: dict[str, str], terms: set[str],
                           client=None, question: str = "",
                           read: dict[str, Source] | None = None,
+                          request: str = "",
                           ) -> tuple[list[Quote], list[dict]]:
     """Fetch the documents named and take the stretches to hand on.
 
@@ -741,6 +753,8 @@ async def _read_documents(near: dict[str, str], terms: set[str],
     by the reader model, and what it copied (and the page holds) is handed on
     beside the stretches chosen by shared words. `read`, when given, is filled
     with every page read in full, by address, for the proof of absence.
+    `request`, when given, is the user's request: a passage on a page that
+    names none of its part numbers is recorded "other_part", not "found".
     """
     urls = [u for u in near
             if not (settings.lookup_avoid_unreadable
@@ -782,10 +796,16 @@ async def _read_documents(near: dict[str, str], terms: set[str],
         # chosen by shared words; a passage already among them is not repeated.
         chosen += [p for p in read_by_reader.get(url, {}).get("passages", [])
                    if _normalise(p) not in seen]
+        parts = other_part(request, page.text)
         for text in chosen:
+            status = "found" if quote_found(text, page.text) else "not_found"
+            if status == "found" and parts:
+                status = "other_part"
             quotes.append(Quote(
                 1, text, url, fetched_at=page.fetched_at, sha256=page.sha256,
-                status="found" if quote_found(text, page.text) else "not_found"))
+                status=status,
+                reason=("the page names none of " + ", ".join(parts)
+                        if status == "other_part" else "")))
     return quotes, documents
 
 
@@ -806,7 +826,7 @@ async def _ask_documents(client, request: str, asked: list[str],
     response, near = named
     read: dict[str, Source] = {}
     quotes, documents = await _read_documents(
-        near, _terms(request, question, near), client, question, read)
+        near, _terms(request, question, near), client, question, read, request)
     if not documents:
         return None
     # Free before paid (hard rule 5): the words are asked for only when a page was read in full, and

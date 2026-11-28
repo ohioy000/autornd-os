@@ -19,7 +19,7 @@ import pytest
 from autornd.knowledge import absence
 from autornd.knowledge.absence import (
     MAX_TERM_CHARS, MAX_TERMS, MIN_TERMS, Proof, Searchable, TermsVerdict, clean_terms,
-    edition_missing, name_terms, prove, provable_asks, render_proofs,
+    edition_missing, name_terms, other_part, part_numbers, prove, provable_asks, render_proofs,
 )
 from autornd.routing.openrouter import BudgetExceeded
 
@@ -370,6 +370,45 @@ class TestAProofCountsOnlyOnAPageOfTheEditionTheQuestionNames:
     def test_a_year_inside_a_longer_number_is_not_a_year(self):
         assert edition_missing(self.REQUEST, self.TERMS, "see 12018 and 20180") == {"2018"}
         assert edition_missing(self.REQUEST, self.TERMS, "see (2018) and x2018x") == set()
+
+
+class TestAPageAboutAnotherPartCountsForNothing:
+    """X41 (2026-11-25): three answers quoted a thermal table marked found that belongs to the AVR DA family,
+    not the ATmega328P the question names. A page that names none of the request's part numbers is about
+    another part (the owner's ruling of 2026-11-28)."""
+
+    REQUEST = ("From Microchip's ATmega328P datasheet (DS40002061B), what is the junction-to-ambient thermal "
+               "resistance of the 28-pin PDIP package?")
+    AVR_DA = ("37.9 Thermal Specifications. AVR DA Family, AVR128DA28 AVR128DA32. Table 37-9. Thermal "
+              "Specifications. Symbol Description Typ. Unit Conditions. Junction to Ambient 60 degC/W 28-pin PDIP "
+              "package (SP). 47 degC/W 28-pin SOIC package (SO). Maximum junction temperature: refer to the "
+              "Absolute Maximum Ratings section.")
+
+    def test_the_part_numbers_are_the_words_a_part_is_named_with(self):
+        assert part_numbers(self.REQUEST) == ["ATmega328P", "DS40002061B"]
+        assert part_numbers("The IRF540NPbF and the LM317, per EH40") == ["IRF540NPbF", "LM317", "EH40"]
+
+    def test_words_that_only_mix_a_letter_and_a_digit_are_not_part_numbers(self):
+        """The looser rule refused 18 right pages on these (the 2026-11-28 replay)."""
+        for word in ("log10", "IPv4", "NIS2", "WOFF2", "000B", "32011L0083", "base64", "S256", "10FFFF"):
+            assert part_numbers(f"What does {word} mean here?") == [], word
+
+    def test_a_page_that_names_none_of_the_parts_is_another_part(self):
+        assert other_part(self.REQUEST, self.AVR_DA) == ["ATmega328P", "DS40002061B"]
+
+    def test_one_part_named_on_the_page_is_enough(self):
+        assert other_part(self.REQUEST, "ATmega48A/PA/88A/PA/168A/PA/328/328P. Data sheet DS40002061B.") == []
+        assert other_part(self.REQUEST, "ATMEGA 328P, Atmel 8271 datasheet") == [], "case and spacing do not count"
+
+    def test_a_request_that_names_no_part_is_untouched(self):
+        assert other_part("What is the junction-to-ambient thermal resistance?", self.AVR_DA) == []
+
+    def test_a_page_about_another_part_proves_no_absence(self):
+        terms = ["CODATA", "Rydberg", "fine-structure"]   # absent from both pages
+        named = self.AVR_DA.replace("AVR DA Family, AVR128DA28 AVR128DA32", "ATmega328P")
+        assert prove({1: terms}, {"a": page(self.AVR_DA)}, self.REQUEST) == []
+        assert [p.url for p in prove({1: terms}, {"a": page(named)}, self.REQUEST)] == ["a"]
+        assert len(prove({1: terms}, {"a": page(self.AVR_DA)})) == 1, "without the request every page counts"
 
 
 class TestTheSourceNamesNoModelAndNoPrice:

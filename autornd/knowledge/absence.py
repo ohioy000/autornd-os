@@ -279,13 +279,51 @@ def edition_missing(request: str, words: list[str], text: str) -> set[str]:
     return named - set(_YEAR.findall(text)) if named else set()
 
 
+# A part number the request names. The owner's ruling of 2026-11-28 (the part check): X41's three wrong answers
+# quoted a thermal table marked found that belongs to the AVR DA family, not the ATmega328P the question names;
+# the words were on the page, and nothing asked whether the page was about that part. A part number is a word
+# that starts with a letter and has at least two capitals and two digits (ATmega328P, IRF540NPbF, LM317, EH40,
+# DS40002061B), so log10, IPv4, NIS2, WOFF2, 000B and a CELEX number are not. Read over every confirmed quote
+# of the stored runs (2026-11-28, docs/proposals/2026-11-28-part-check.md): 4 of 260 questions name one, and
+# of the 80 pages that held a confirmed quote on them the rule refuses 8, six about another part and two that
+# were unreadable when fetched again, and no right page. A looser first rule (any word with a letter and a
+# digit) refused 18 right pages on 4 other questions, which is why it is this narrow.
+_PART_WORD = re.compile(r"(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]*\d[A-Za-z0-9]*(?![A-Za-z0-9])")
+
+
+def part_numbers(request: str) -> list[str]:
+    """The part numbers the request names, in the order first named."""
+    out: list[str] = []
+    for word in _PART_WORD.findall(request):
+        if (sum(c.isupper() for c in word) >= 2 and sum(c.isdigit() for c in word) >= 2
+                and word not in out):
+            out.append(word)
+    return out
+
+
+def _bare(text: str) -> str:
+    """Lower case, letters and digits only: 'IRF540N PbF' and 'irf540npbf' compare equal."""
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def other_part(request: str, text: str) -> list[str]:
+    """The request's part numbers when `text` names none of them; [] when it names one, or the request none."""
+    parts = part_numbers(request)
+    if not parts:
+        return []
+    page = _bare(text)
+    return [] if any(_bare(p) in page for p in parts) else parts
+
+
 def prove(terms: dict[int, list[str]], read: dict[str, Any], request: str = "") -> list[Proof]:
     """The proofs: for each ask with at least MIN_TERMS words, each page read in full that has none.
 
     `read` is the pages read in full, by address (a `Source` that was fetched); a page that was not read
     in full is not in it and so proves nothing. Free and deterministic: no model reads a page here.
     `request` is the user's request: a page that carries no year the request names and the ask's words
-    repeat is of another edition and proves nothing (the edition check, above). Without it every page counts.
+    repeat is of another edition and proves nothing (the edition check, above); a page that names none of the
+    part numbers the request names is about another part and proves nothing (the part check). Without it every
+    page counts.
     """
     proofs: list[Proof] = []
     texts = {url: Searchable(page.text) for url, page in read.items()}
@@ -299,6 +337,8 @@ def prove(terms: dict[int, list[str]], read: dict[str, Any], request: str = "") 
             if any(texts[url].has(word) for word in words):
                 continue
             if edition_missing(request, words, page.text):
+                continue
+            if other_part(request, page.text):
                 continue
             proofs.append(Proof(
                 ask=ask, terms=tuple(words), url=url, chars=len(page.text),
