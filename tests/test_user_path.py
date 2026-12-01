@@ -32,6 +32,18 @@ class TestAMissingProviderKeyIsSaidPlainly:
             "No provider key is set. Put OPENROUTER_API_KEY in .env and "
             "restart the server.")
 
+    async def test_a_call_refused_for_want_of_a_key_books_nothing(self, monkeypatch):
+        """Found 2026-12-01 on a cold start: the refused call was booked as failed after
+        dispatch, its worst case kept as liability on a run that never sent anything."""
+        monkeypatch.setattr(openrouter, "_model_pricing", {"vendor/model": (1e-6, 1e-5)})
+        client = OpenRouterClient(api_key="")
+        with pytest.raises(MissingProviderKey):
+            await client.chat(function="engineering", system_prompt="s", user_message="u",
+                              model="vendor/model", max_tokens=500)
+        assert client.unreconciled_liability == 0.0
+        assert client.failed_after_dispatch == []
+        assert client.reserved == 0.0 and client._in_flight == 0
+
     async def test_a_client_with_a_key_is_built_as_before(self):
         """Break-proof: only the missing key is refused."""
         client = OpenRouterClient(api_key="test")

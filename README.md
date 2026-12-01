@@ -2,7 +2,7 @@
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-2722%20passing-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-2723%20passing-brightgreen.svg)](#testing)
 
 **A harness that lets low-cost models answer precise expert questions, shows what each answer rested on, and says honestly what it checked.**
 
@@ -81,7 +81,7 @@ If a required tier is unset, AutoRnD refuses to start and names the tiers that a
 
 The dashboard is at `http://localhost:8100/`. The server binds to loopback by default.
 
-**What you should see on the first start.** With the key left empty or the tier ids not yet checked, the server still starts, and `GET /api/health` answers 200 with `"status": "degraded"`, `"provider_key_configured": false`, and each tier it could not verify under `unverified_models` with `"available": false`. That is the honest report, not a crash. A run submitted in that state ends `blocked` at once, bills nothing, and says why in `error`: `MissingProviderKey: No provider key is set. Put OPENROUTER_API_KEY in .env and restart the server.` Set the key, restart, and `/api/health` reports `ok`.
+**What you should see on the first start.** With the key left empty, the server still starts and `GET /api/health` answers 200 with `"provider_key_configured": false`. Its `status` is about the model ids, not the key: `"ok"` when every tier id is in the provider's catalogue, `"degraded"` with each tier it could not verify under `unverified_models` (`"available": false`) when one is not. So read `provider_key_configured` to tell whether a key is set. That is the honest report, not a crash. A run submitted in that state ends `blocked` at once, bills nothing, and says why in `error`: `MissingProviderKey: No provider key is set. Put OPENROUTER_API_KEY in .env and restart the server.` Set the key, restart, and `/api/health` reports `ok`.
 
 ### Docker
 
