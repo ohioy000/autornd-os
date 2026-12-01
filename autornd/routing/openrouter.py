@@ -1112,6 +1112,12 @@ class OpenRouterClient:
         # declares the tools while forbidding their use.
         model = model or self.get_model(function)
         prompt_bytes = _prompt_bytes(system_prompt, user_message)
+        # The client first, before anything is reserved, as decide() and the ranker do. Found
+        # 2026-12-01 on a cold start from the README with no key: the client was asked for
+        # inside the dispatch block, so a call refused for want of a key, which never left
+        # this process, was booked as failed after dispatch and its worst case ('$0.0049')
+        # kept as unreconciled liability on a run the README says bills nothing.
+        client = await self._get_client()
         reservation = self._guard_spend(
             function, model, prompt_bytes, max_tokens)
         messages = [
@@ -1164,7 +1170,6 @@ class OpenRouterClient:
         # the dispatch accounting below books or releases.
         reservation_holder = [reservation]
         try:
-            client = await self._get_client()
             resp = await self._post_retrying_transient_faults(
                 client, "/chat/completions", payload, model,
                 function, prompt_bytes, max_tokens,
