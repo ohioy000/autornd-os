@@ -1,8 +1,26 @@
-# One-page handover, 2026-11-17
+# One-page handover, 2026-12-01 (history from 2026-11-17 below)
 
 For whoever opens this repository next. The long version is `HANDOVER.md`; the plan and the story
 are `docs/carryover-2026-11-16.md` and `docs/HOW-WE-GOT-HERE.md`. Read `CLAUDE.md` and `AGENTS.md`
 first for the rules. They stay as they are.
+
+## Read this first: the state on 2026-12-01
+
+- **Accuracy:** about 93 to 95 percent of answers right per answer made, on expert questions whose answers are in public documents
+  (hold-out 1 asked again, 2026-11-24; hold-out 2, 2026-11-22, 169 of 174; 40 of hold-out 2 asked again after the last changes,
+  2026-11-28, 39 of 40, the same as before). Gains came from reading the right page, not from added machinery. A frontier model asked
+  directly does better on new questions at about nine times the cost.
+- **Fixed since 0.2.0, each at its root:** page frames built by script and DSpace frames read as empty pages (X3); a fetch that hung
+  on an IPv6 address first (X38); a proof of absence on another edition (X35); a passage from a page about another part (X41, X42);
+  provider timeouts and rate limits given up on after seconds (16 of 126 undelivered on 2026-11-24); a keyless call booked as cost.
+- **1.0 waits for the owner:** a person, not an agent, starting from the README (`docs/first-try-note.md`; the steps up to the key
+  were followed in a fresh clone on 2026-12-01: they work, and the two mismatches found were fixed in #352); the word on the held bar 2 (`docs/reviews/2026-12-01-bar-2-evidence.md`);
+  and approval of the wording in `docs/release-notes-1.0-draft.md`.
+- **Owner-side and optional:** `OPENROUTER_PROVIDER_FALLBACKS` is off, so a failing provider on the pinned answer seat has nowhere
+  to go; `CLAUDE.md` rule 12 says there is no migration tool, and the database now has numbered migrations.
+- **Next measurement, when there is credit (about '$2'):** a fresh hold-out 3, preregistered, one draw a question.
+
+Everything below is the hand-over as written on 2026-11-17, kept as history.
 
 ## State
 
