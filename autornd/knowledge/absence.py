@@ -291,19 +291,50 @@ def edition_missing(request: str, words: list[str], text: str) -> set[str]:
 _PART_WORD = re.compile(r"(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]*\d[A-Za-z0-9]*(?![A-Za-z0-9])")
 
 
+# A chemical formula is not a part number (owner's ruling, 2026-12-02, final audit S4-2): H2SO4 and Fe2O3 have
+# two capitals and two digits, and a page about sulphuric acid that wrote "sulfuric acid" was refused as about
+# another part. A word is a formula when it is wholly element symbols, each with a count of at most two digits;
+# BC547 is not (C547 is no count), nor is LM317 (L is no element).
+_ELEMENTS = frozenset("""H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As
+Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf
+Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg
+Cn Nh Fl Mc Lv Ts Og""".split())
+_FORMULA = re.compile(r"(?:[A-Z][a-z]?\d{0,2})+")
+_SYMBOL = re.compile(r"([A-Z][a-z]?)\d{0,2}")
+
+
+def _formula(word: str) -> bool:
+    return bool(_FORMULA.fullmatch(word)) and all(s in _ELEMENTS for s in _SYMBOL.findall(word))
+
+
 def part_numbers(request: str) -> list[str]:
     """The part numbers the request names, in the order first named."""
     out: list[str] = []
-    for word in _PART_WORD.findall(request):
+    for word in _PART_WORD.findall(unicodedata.normalize("NFKC", request)):
         if (sum(c.isupper() for c in word) >= 2 and sum(c.isdigit() for c in word) >= 2
-                and word not in out):
+                and not _formula(word) and word not in out):
             out.append(word)
     return out
 
 
 def _bare(text: str) -> str:
-    """Lower case, letters and digits only: 'IRF540N PbF' and 'irf540npbf' compare equal."""
-    return re.sub(r"[^a-z0-9]", "", text.lower())
+    """Lower case, letters and digits only: 'IRF540N PbF' and 'irf540npbf' compare equal. NFKC first, so a
+    full-width or ligature form of a part reads as the part (final audit S4-2)."""
+    return re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKC", text).lower())
+
+
+def _named(part: str, text: str) -> bool:
+    """Does `text` name this part, as a whole word?
+
+    Spacing and marks inside the part are still allowed ('IRF540N PbF'). A part runs to a letter or digit
+    that is not its own (owner's ruling, 2026-12-02, final audit S4-2): a page of the LM317T, or of SS316L,
+    named the LM317, or 316, because the part was a string inside a longer one.
+    """
+    chars = _bare(part)
+    if not chars:
+        return False
+    pattern = "(?<![a-z0-9])" + "[^a-z0-9]{0,2}".join(map(re.escape, chars)) + "(?![a-z0-9])"
+    return re.search(pattern, unicodedata.normalize("NFKC", text).lower()) is not None
 
 
 def other_part(request: str, text: str) -> list[str]:
@@ -311,8 +342,7 @@ def other_part(request: str, text: str) -> list[str]:
     parts = part_numbers(request)
     if not parts:
         return []
-    page = _bare(text)
-    return [] if any(_bare(p) in page for p in parts) else parts
+    return [] if any(_named(p, text) for p in parts) else parts
 
 
 def prove(terms: dict[int, list[str]], read: dict[str, Any], request: str = "") -> list[Proof]:
