@@ -13,12 +13,15 @@ It runs on any OpenAI-compatible endpoint with inexpensive models; it names and 
 
 ## How accurate it is (wording for the owner to approve)
 
-- **About 93 to 95 percent of answers are right** on expert questions whose answers are written in public documents. Measured on
-  two hold-out sets written after the harness was tuned, every answer read against signed keys by two readers: 104 of 109 and 118 of
-  125 answers made on the first set asked again (2026-11-24), 169 of 174 on the second (2026-11-22, 97 percent), and 39 of 40 when 40
-  of those were asked again after the last changes (2026-11-28).
-- **Per answer made.** When the model provider fails, an answer can be undelivered; on one bad hour 17 of 126 were. The harness now
-  waits minutes, not seconds, before giving up on a provider timeout, but that is not yet measured live.
+- **About 93 to 97 percent of answers are right** on expert questions whose answers are written in public documents, every answer
+  read against signed keys by two readers. On the second hold-out set, which nothing was tuned against, 169 of 174 (2026-11-22,
+  97 percent, counting two blocked answers as not right). On the first hold-out set 113 of 122 answers made (2026-11-17) and 104 of
+  109 when it was asked again (2026-11-24), 93 to 95 percent; the fixes since were made against that set, so it is not an untuned
+  figure. 40 questions of the second set asked again after the last changes read 39 of 40 (2026-11-28), a check that nothing broke,
+  not a new figure.
+- **Per answer made.** When the model provider fails, an answer can be undelivered; on one bad hour 16 of 126 were, and one more was
+  stopped by the harness itself. The harness now waits minutes, not seconds, before giving up on a provider timeout, and the provider
+  order names two or three providers a seat; neither is yet measured live.
 - **A frontier model asked directly did better on new questions** (42 of 42 against 113 of 126, 2026-11-18), at about nine times the
   cost an answer. AutoRnD is a way to get grounded, cited answers cheaply and to see what they rest on; it is not a way to beat a
   frontier model on accuracy.
@@ -28,8 +31,9 @@ It runs on any OpenAI-compatible endpoint with inexpensive models; it names and 
 
 "The figures this answer gives for ask N stand in a passage found on its page" means those words were found on a page the harness
 fetched. It does not mean the page is the current version or the right document. A superseded instrument's page that is still
-online is confirmed like any other: in about 900 answers on untuned questions this happened once (and 3 times in 81 answers to
-questions picked because they had failed). A page about another part than the one the question names is no longer counted.
+online is confirmed like any other: in the 874 answers of the runs since 0.2.0 this happened once (and 3 times in 81 answers to
+questions picked because they had failed). Some of those 874 are answers to questions the harness was built against, and the same
+questions recur from run to run, so this is a count of answers, not of independent questions. A page about another part than the one the question names is no longer counted.
 
 ## Known limits
 

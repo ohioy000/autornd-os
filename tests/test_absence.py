@@ -170,6 +170,14 @@ class TestTheProof:
         assert prove({1: WORDS}, {"u": page("x" * (MIN_PROOF_PAGE_CHARS - 1))}) == []
         assert len(prove({1: WORDS}, {"u": page("x" * MIN_PROOF_PAGE_CHARS)})) == 1
 
+    def test_a_page_of_line_breaks_around_one_stamp_proves_nothing(self):
+        """Final audit, 2026-12-02: a scan whose text layer is one stamp and 652 line breaks counted 664
+        characters and proved an absence. Runs of space count as one."""
+        from autornd.knowledge.absence import MIN_PROOF_PAGE_CHARS
+        padded = "Confidential" + "\n" * 652
+        assert len(padded) > MIN_PROOF_PAGE_CHARS
+        assert prove({1: WORDS}, {"u": page(padded)}) == []
+
     def test_fewer_than_the_least_words_is_no_proof(self):
         assert MIN_TERMS == 3
         assert prove({1: WORDS[:MIN_TERMS - 1]}, {"u": page(DATASHEET)}) == []

@@ -112,5 +112,5 @@ different contract.
 
 ## Isolate the store
 
-Use `_isolated_store()` (`autornd/evals/runner.py:315`). The eval suite once read a
+Use `_isolated_store()` (`autornd/evals/runner.py`). The eval suite once read a
 developer's local Chroma directory and every gap came back pre-answered.

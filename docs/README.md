@@ -13,7 +13,8 @@ checksum from elsewhere, so they are not moved or renamed.
 | [`HANDOVER-ONE-PAGE.md`](HANDOVER-ONE-PAGE.md) | One page: where things stand, what is open, how to work here |
 | [`release-notes.md`](release-notes.md) | The 0.2.0 release notes: what it is, what was measured, the known limits |
 | [`first-try-note.md`](first-try-note.md) | The note to give a person who tries to start the project from the README alone |
-| [`carryover-2026-11-16.md`](carryover-2026-11-16.md) | The latest handover: where the work stands and the plan to the release |
+| [`release-notes-1.0-draft.md`](release-notes-1.0-draft.md) | The 1.0 release notes, in draft until the owner's freeze word |
+| [`carryover-2026-11-16.md`](carryover-2026-11-16.md) | The last dated carryover (2026-11-16). For where things stand now, read the one-page handover and the newest reviews |
 | [`reviews/`](reviews/) | One report for each measurement or audit, named by date. The newest are the current state |
 
 ## The record
@@ -26,6 +27,8 @@ checksum from elsewhere, so they are not moved or renamed.
 | `probes/` | The scripts that made the measurements and analysed them. A probe is kept as it ran |
 | `handover-review.md` | The long history: every numbered ruling (D1 onward) and blueprint. Search it; do not read it through |
 | `carryover-*.md` | Dated handovers between sessions |
+| `holdout-2-prompts.md` | The prompts that wrote the hold-out-2 question set |
+| `proposals/` | Designs proposed for the owner's ruling before they were built (edition check, part check) |
 | `provenance/` | The first two architects' conversations, verbatim, and the third's summary |
 | `serving-ledger.md` | Which provider served which tier in each recorded run. Generated from the traces by a test |
 | `readme-archive.md` | The detail that was in the README before it was shortened on 2026-11-16 |

@@ -338,11 +338,13 @@ def quote_found(quote: str, page: str) -> bool:
     not.
     """
     text = _normalise(page)
-    if _table_rows(quote) is None:
-        # As written first: a page may print a star of its own.
-        whole = _passage(quote)
-        if len(whole) >= MIN_QUOTE_CHARS and whole in text:
-            return True
+    # As written first: a page may print a star of its own, and a plain-text
+    # or Markdown page prints a table's bars as the quote does (final audit,
+    # 2026-12-02: a page of "| Nitrate | 10 mg/L |" rows did not find its own
+    # excerpt, because a grid was only read cell by cell).
+    whole = _passage(quote)
+    if len(whole) >= MIN_QUOTE_CHARS and whole in text:
+        return True
     if _checked_chars(quote) < MIN_QUOTE_CHARS:
         return False
     at = 0
@@ -360,12 +362,14 @@ class Quote:
 
     `status` is "found" (the passage is in the page fetched), "not_found"
     (the page was read and the passage is not in it), "unfetched" (the page
-    could not be read; `reason` says why), "too_short" (under
-    MIN_QUOTE_CHARS, so not checked) or "other_part" (the passage is on the
+    could not be read; `reason` says why), or "other_part" (the passage is on the
     page, and the page names none of the part numbers the request names, so
     it is about another part and backs nothing: the part check of
-    2026-11-28, knowledge/absence.py). Found means the words are on the page,
-    not that the answer follows from them.
+    2026-11-28, knowledge/absence.py). A passage under MIN_QUOTE_CHARS is
+    "not_found": nothing assigns "too_short" any more, and the record keeps
+    its count at 0 so older records read alike (final audit, 2026-12-02).
+    Found means the words are on the page, not that the answer follows from
+    them.
     """
 
     question: int

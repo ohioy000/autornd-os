@@ -4,7 +4,7 @@ Load when writing tests. Source: `tests/conftest.py` and the test files beside i
 
 ## What exists, honestly
 
-- **The suite runs in about a minute, with no network and no spend.** That is
+- **The suite runs in about three and a half minutes, with no network and no spend.** That is
 
   deliberate, not incidental: the shape of a workflow, its gates and loops, the
   deterministic checks, the condition language and the eval scoring are all

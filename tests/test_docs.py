@@ -47,9 +47,12 @@ def _scanned_paths(root):
     return paths
 
 # The families that have actually leaked, plus the vendor prefixes an id uses.
+# The last line was added by the final audit of 2026-12-02, which found
+# CHANGELOG.md naming three models this list did not know.
 MODEL_NAMES = re.compile(
     r"glm|deepseek|minimax|sonar|perplexity|gemini|kimi|qwen|gpt-|mistral"
-    r"|llama|claude|openai|anthropic|moonshot|z-ai",
+    r"|llama|claude|openai|anthropic|moonshot|z-ai"
+    r"|haiku|sonnet|\bopus\b|hy4|\bflash\b",
     re.IGNORECASE,
 )
 
@@ -68,6 +71,8 @@ ALLOWED = [
     # names would still be caught.
     ".claude/",
     "Claude Code",
+    # A review's file name, cited by path; renaming it would break the record.
+    "2026-11-22-triage-model-hy4-flash.md",
 ]
 
 
@@ -454,3 +459,10 @@ class TestTheReadmeListGuardsWouldCatchDrift:
         assert _DOLLARS.findall("a run cost $0.06")
         assert _RULING.findall("see Ruling D53")
         assert not _DOLLARS.findall("costs are in dollars")
+
+
+def test_the_names_the_final_audit_found_are_caught():
+    """Final audit, 2026-12-02: CHANGELOG.md named three models the list did not know."""
+    for line in ("a Haiku reading", "on the Flash model", "the hy4 triage", "a Sonnet judge", "Opus did"):
+        assert _offending_lines(line), line
+    assert not _offending_lines("a flashing light and an opuscule")

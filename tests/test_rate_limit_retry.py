@@ -327,3 +327,45 @@ class TestAnUpstreamShortageIsRiddenOut:
         assert out.content == "{}"
         assert http.calls == 7
         assert sum(no_sleep) >= 120, "the waiting must reach about two minutes"
+
+
+@pytest.mark.asyncio
+class TestEveryDispatchedAttemptIsBooked:
+    """Final audit, 2026-12-02 (slice 1): the re-post of a reply with no choices array re-posted up to six
+    times under one reservation and booked only the last attempt; a reply of "usage": null raised
+    AttributeError after the call was paid."""
+
+    async def test_each_failed_attempt_keeps_its_own_worst_case(
+            self, monkeypatch, no_sleep, rates):
+        http = _Http([_failed_call()] * 10)
+        client = OpenRouterClient(api_key="test")
+        monkeypatch.setattr(client, "_get_client", AsyncMock(return_value=http))
+        rates[client.get_model("engineering")] = (0.0, 1e-5)  # 10,000 tokens -> $0.10
+        client.spend_ceiling = 1.0
+        with pytest.raises(orm.ProviderFailure):
+            await client.chat(function="engineering", system_prompt="s",
+                              user_message="u", max_tokens=10_000)
+        assert http.calls == orm._RATE_LIMIT_ATTEMPTS
+        assert len(client.failed_after_dispatch) == orm._RATE_LIMIT_ATTEMPTS
+        assert client.retries_by_kind.get(client.RETRY_NO_CHOICES) == orm._RATE_LIMIT_ATTEMPTS - 1
+        assert client.reserved == 0
+
+    async def test_a_retry_that_no_longer_fits_the_ceiling_is_refused(
+            self, monkeypatch, no_sleep, rates):
+        http = _Http([_failed_call()] * 10)
+        client = OpenRouterClient(api_key="test")
+        monkeypatch.setattr(client, "_get_client", AsyncMock(return_value=http))
+        rates[client.get_model("engineering")] = (0.0, 1e-5)
+        client.spend_ceiling = 0.25                           # room for two worst cases, not seven
+        with pytest.raises(orm.BudgetExceeded):
+            await client.chat(function="engineering", system_prompt="s",
+                              user_message="u", max_tokens=10_000)
+        assert http.calls < orm._RATE_LIMIT_ATTEMPTS
+
+    async def test_a_reply_with_null_usage_is_read_and_booked(self, monkeypatch):
+        reply = _Resp(200, {"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}],
+                            "usage": None})
+        client = OpenRouterClient(api_key="test")
+        monkeypatch.setattr(client, "_get_client", AsyncMock(return_value=_Http([reply])))
+        out = await client.chat(function="engineering", system_prompt="s", user_message="u")
+        assert out.content == "{}" and client.failed_after_dispatch == []

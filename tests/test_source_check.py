@@ -1252,3 +1252,79 @@ class TestAPassageOnAPageAboutAnotherPartBacksNothing:
         stored: list[str] = []
         await self._finding(monkeypatch, stored)
         assert self.AVR_DA not in stored and self.ATMEGA in stored
+
+
+class TestTheFetchReadsWhatTheBytesAre:
+    """Final audit, 2026-12-02 (slice 3): four ways a page was read as something it was not."""
+
+    async def test_a_pdf_served_as_html_is_read_as_a_pdf(self, monkeypatch):
+        status, _, body = _pdf(PASSAGE)
+        monkeypatch.setattr(fetch, "_transport", _served({PAGE: (status, {"content-type": "text/html"}, body)}))
+        source = await fetch.fetch_source(PAGE)
+        assert source.fetched and PASSAGE in source.text and source.pages == 1
+
+    async def test_a_page_that_names_its_charset_only_in_a_meta_tag_is_decoded_by_it(self, monkeypatch):
+        page = "<html><head><meta charset='iso-8859-1'></head><body><p>Größe der Prüfung: 25 mW</p></body></html>"
+        monkeypatch.setattr(fetch, "_transport", _served({PAGE: (
+            200, {"content-type": "text/html"}, page.encode("latin-1"))}))
+        source = await fetch.fetch_source(PAGE)
+        assert source.fetched and "Größe der Prüfung" in source.text
+
+    async def test_a_page_is_turned_into_text_off_the_event_loop(self, monkeypatch):
+        import threading
+        threads: list[str] = []
+        real = fetch.html_text
+
+        def recording(page: str) -> str:
+            threads.append(threading.current_thread().name)
+            return real(page)
+        monkeypatch.setattr(fetch, "html_text", recording)
+        monkeypatch.setattr(fetch, "_transport", _served({PAGE: _html()}))
+        assert (await fetch.fetch_source(PAGE)).fetched
+        assert threads and threading.main_thread().name not in threads
+
+
+class TestADspaceFrameIsFollowedOnceAndOnItsHost:
+    """Final audit, 2026-12-02 (slice 3): a content link back to the frame looped 487 times, the bundle and bitstream links were
+    followed to any host, and a file read through the frame counted no pages."""
+
+    HOST, FRAME, ITEM, TEXT = (TestADspaceFrameIsFollowedToItsFile.HOST, TestADspaceFrameIsFollowedToItsFile.FRAME,
+                               TestADspaceFrameIsFollowedToItsFile.ITEM, TestADspaceFrameIsFollowedToItsFile.TEXT)
+    _api = TestADspaceFrameIsFollowedToItsFile._api
+
+    async def test_a_file_that_is_itself_a_frame_is_not_followed_again(self, monkeypatch):
+        address = self.HOST + "/items/5b0ca7ab-830a-44b8-b99f-4ee743b4d7b2"
+        api = self._api(content="/items/5b0ca7ab-830a-44b8-b99f-4ee743b4d7b2")
+        api[address] = _html(self.FRAME)
+        seen: list[str] = []
+        monkeypatch.setattr(fetch, "_transport", _served(api, seen))
+        source = await fetch.fetch_source(address)
+        assert source.status == "failed" and len(seen) < 10
+
+    async def test_a_bundle_list_on_another_host_is_not_fetched(self, monkeypatch):
+        api = self._api()
+        api[self.ITEM] = (200, {"content-type": "application/hal+json"}, json.dumps(
+            {"_links": {"bundles": {"href": "https://elsewhere.example.net/bundles"}}}).encode())
+        seen: list[str] = []
+        monkeypatch.setattr(fetch, "_transport",
+                            _served({self.HOST + "/handle/10665/345329": _html(self.FRAME), **api}, seen))
+        assert (await fetch.fetch_source(self.HOST + "/handle/10665/345329")).status == "failed"
+        assert not any("elsewhere" in u for u in seen)
+
+    async def test_a_file_read_through_a_frame_counts_its_pages(self, monkeypatch):
+        monkeypatch.setattr(fetch, "_transport",
+                            _served({self.HOST + "/handle/10665/345329": _html(self.FRAME), **self._api()}))
+        source = await fetch.fetch_source(self.HOST + "/handle/10665/345329")
+        assert source.fetched and source.pages == 1
+
+
+class TestATableOnAPlainPageIsFoundAsWritten:
+    """Final audit, 2026-12-02 (slice 4): a plain-text or Markdown page prints a table's bars, and a quote
+    of its rows was read only cell by cell, so the page's own excerpt was "not found"."""
+
+    def test_a_quote_of_bar_rows_is_found_on_a_page_that_prints_the_bars(self):
+        rows = "| Nitrate | 10 mg/L |\n| Nitrite | 1 mg/L |"
+        assert quote_found(rows, "Limits\n" + rows + "\nEnd of table.")
+
+    def test_the_same_rows_are_still_found_on_a_page_that_prints_cells_with_spaces(self):
+        assert quote_found("| Nitrate | 10 mg/L |\n| Nitrite | 1 mg/L |", "Nitrate 10 mg/L Nitrite 1 mg/L")

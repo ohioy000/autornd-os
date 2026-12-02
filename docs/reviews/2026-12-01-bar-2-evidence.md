@@ -12,8 +12,11 @@ preregistration held the release for the owner; 0.2.0 went out with the limit st
 
 ## How often it has happened since
 
-Every run on questions the harness was not shaped against, as its review counted it (the count is "a confirmation beside an answer
-whose confirmed figure is wrong", read by hand):
+Every run since the hold-out run of 2026-11-17, as its review counted it (the count is "a confirmation beside an answer whose
+confirmed figure is wrong", read by hand). Corrected by the final audit of 2026-12-02: this line first said these were runs on
+questions the harness was not shaped against. They are not all: the final tally's 361 include 137 questions of the sets the harness
+was built against and 56 field re-asks, and the 125 are the first hold-out set asked again, the set the week's fixes were made against.
+The 874 are answers, and the same questions recur from row to row.
 
 | Run | Answers | Confirmation beside a wrong figure | Record |
 |---|---|---|---|
@@ -29,7 +32,8 @@ own functions (`_checked_figures`, `_confirmations`), since those reviews did no
 not changed since those runs (`git diff 957bc08 HEAD -- autornd/api/routes.py` adds only a caution); Y68 and two others rebuilt
 with exactly the cautions they shipped.
 
-**In short:** on the ordinary runs, 1 in 874 answers (X31; 2 counting the arguable X34). On questions picked *because* they had
+**In short:** on the ordinary runs, 1 in 874 answers (X31; 2 counting the arguable X34), a count of answers, not of independent
+questions. On questions picked *because* they had
 failed, 3 in 81. It is rare, it clusters on a few questions, and it is not absent.
 
 ## Would anything built since stop it?

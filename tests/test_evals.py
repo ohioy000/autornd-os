@@ -661,3 +661,21 @@ class TestScenarioIsolation:
             with _isolated_store():
                 raise RuntimeError("boom")
         assert settings.chromadb_path == before
+
+
+class TestTheRateTableCountsOnlyRunsThatRan:
+    """Final audit, 2026-12-02 (slice 7): a repetition skipped for want of budget was in the table's
+    denominator, so one pass and one skip read 1/2."""
+
+    def test_a_skipped_repetition_is_not_in_the_denominator(self):
+        from types import SimpleNamespace
+
+        from autornd.evals.assertions import AssertionResult
+        from autornd.evals.runner import RepeatedReport, RepeatedRun, ScenarioRun
+        scenario = SimpleNamespace(id="s1")
+        runs = [ScenarioRun(scenario=scenario, results=[AssertionResult("run", True)], calls=1, seconds=1.0),
+                ScenarioRun(scenario=scenario, results=[], calls=0, seconds=0.0,
+                            error="sweep budget exhausted", was_skipped=True)]
+        table = RepeatedReport(results=[RepeatedRun(scenario=scenario, runs=runs)], workflow="w", repeat=2).render()
+        row = next(line for line in table.splitlines() if line.startswith("s1"))
+        assert "1/1" in row and "1/2" not in row

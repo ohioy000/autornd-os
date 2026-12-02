@@ -197,6 +197,12 @@ class PhaseRunner:
         assigned = self._triage(state).specialists
         checker = get_profile().role_that_checks_work()
         builders = [s for s in assigned if role_key(s) != checker]
+        if not (builders or assigned):
+            # Triage assigned nobody: the domain's lead builds, as it reviews
+            # when nobody is assigned (review_composition). An empty roster
+            # raised IndexError at the implement node after triage, the asks
+            # and the lookup were paid (final audit, 2026-12-02).
+            return get_specialists([phases.lead_for_domain(self._primary_domain(state))])
         return get_specialists(builders or assigned)
 
     def _resolve_who(self, node: Node, state: ExecutionState) -> list[Specialist]:

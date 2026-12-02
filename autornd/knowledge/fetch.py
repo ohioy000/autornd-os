@@ -471,14 +471,18 @@ def document_kind(content_type: str, raw: bytes) -> str | None:
 
     None when it is nothing the fetch reads as text.
     """
+    # A PDF's own bytes win over its stated type. Found by the final audit of
+    # 2026-12-02: a PDF served as text/html was decoded as 234,008 characters
+    # of junk, recorded as fetched, and backed a proof that three words were
+    # not in it; served as application/pdf the same file read as 9 pages.
+    if raw.lstrip()[:5] == b"%PDF-":
+        return "pdf"
     if content_type in _KIND_BY_TYPE:
         return _KIND_BY_TYPE[content_type]
     if content_type.endswith("+json"):
         return "json"
     if content_type not in UNNAMED_TYPES:
         return None
-    if raw.lstrip()[:5] == b"%PDF-":
-        return "pdf"
     if raw[:2] != b"PK":
         return None
     try:
@@ -517,7 +521,23 @@ def _error_name(exc: Exception) -> str:
     return exc.name if isinstance(exc, PdfFailed) else type(exc).__name__
 
 
-async def _fetch(url: str, progress: dict[str, int] | None = None) -> Source:
+_META_CHARSET = re.compile(rb"""<meta[^>]{0,200}?charset\s*=\s*["']?([A-Za-z0-9_.:-]+)""", re.IGNORECASE)
+
+
+def _page_encoding(raw: bytes, stated: str | None) -> str:
+    """The header's charset, else the page's own <meta charset>, else UTF-8.
+
+    The final audit of 2026-12-02 found a latin-1 page that names its charset
+    only in a meta tag decoded with replacement characters, so its quotes
+    read "not found" on a page counted as read in full."""
+    if stated:
+        return stated
+    found = _META_CHARSET.search(raw[:4096])
+    return found.group(1).decode("ascii") if found else "utf-8"
+
+
+async def _fetch(url: str, progress: dict[str, int] | None = None,
+                 frames: bool = True) -> Source:
     current = readable_address(url)
     # trust_env=False: no proxy from the environment, which would resolve
     # the name itself, and no .netrc credentials sent to a quoted page.
@@ -575,16 +595,19 @@ async def _fetch(url: str, progress: dict[str, int] | None = None) -> Source:
                                       content_type=content_type)
                 else:
                     try:
-                        text = raw.decode(response.charset_encoding or "utf-8",
+                        text = raw.decode(_page_encoding(raw, response.charset_encoding),
                                           errors="replace")
                     except LookupError:
                         text = raw.decode("utf-8", errors="replace")
                     if kind == "html":
                         page = text
-                        text = html_text(page)
+                        # Off the event loop: 11 MB of HTML took 9.5 s to read,
+                        # and the time limit cannot fire while the loop is held
+                        # (final audit, 2026-12-02).
+                        text = await asyncio.to_thread(html_text, page)
                         if shell_page(page, text):
-                            if "<ds-app" in page.casefold():
-                                routed = await _dspace_document(url, current)
+                            if frames and "<ds-app" in page.casefold():
+                                routed = await _dspace_document(url, current, progress)
                                 if routed is not None:
                                     return routed
                             return Source(url, "failed",
@@ -593,7 +616,7 @@ async def _fetch(url: str, progress: dict[str, int] | None = None) -> Source:
                                           final_url=current,
                                           content_type=content_type)
                     elif kind == "json":
-                        text = json_text(text)
+                        text = await asyncio.to_thread(json_text, text)
                     if challenge_page(text):
                         return Source(url, "failed",
                                       "the page asked for proof of a person "
@@ -640,7 +663,8 @@ async def _get_json(url: str) -> Any:
     raise UnreadableDocument("too many redirects")
 
 
-async def _dspace_document(url: str, base: str) -> Source | None:
+async def _dspace_document(url: str, base: str,
+                           progress: dict[str, int] | None = None) -> Source | None:
     """The file a DSpace frame stands for, read as a document; None when the address is not one or any hop fails.
 
     Every link taken from an answer must stay on the host asked; the address check runs on each hop."""
@@ -648,23 +672,35 @@ async def _dspace_document(url: str, base: str) -> Source | None:
     if not match:
         return None
     origin = "{0.scheme}://{0.netloc}".format(urlsplit(base))
+    host = urlsplit(base).netloc
+
+    def on_host(link: str) -> str:
+        # Every hop, not only the file: the final audit of 2026-12-02 found
+        # the bundle and bitstream links followed to any public host.
+        if urlsplit(link).netloc != host:
+            raise UnreadableDocument("a link to another host")
+        return link
+
     try:
         if match["item"]:
             item_url = f"{origin}/server/api/core/items/{match['item'].lower()}"
         else:
             item_url = f"{origin}/server/api/pid/find?id=hdl:{match['handle']}"
         item = await _get_json(item_url)
-        bundles = await _get_json(item["_links"]["bundles"]["href"])
+        bundles = await _get_json(on_host(item["_links"]["bundles"]["href"]))
         original = [b for b in bundles["_embedded"]["bundles"] if b.get("name") == "ORIGINAL"]
-        streams = (await _get_json(original[0]["_links"]["bitstreams"]["href"]))["_embedded"]["bitstreams"]
+        streams = (await _get_json(on_host(original[0]["_links"]["bitstreams"]["href"])))["_embedded"]["bitstreams"]
         named = [b for b in streams if match["file"] and b.get("name") == match["file"]]
         content = (named or streams)[0]["_links"]["content"]["href"]
     except Exception as exc:
         logger.info("A DSpace frame at %s could not be followed to its file (%s)", url, _error_name(exc))
         return None
-    if urlsplit(content).netloc != urlsplit(base).netloc:
+    if urlsplit(content).netloc != host:
         return None
-    source = await _fetch(content)
+    # frames=False: a file that is itself a frame is not followed again (a
+    # content link back to the item looped 487 times, final audit 2026-12-02);
+    # the progress is passed so the pages read are counted.
+    source = await _fetch(content, progress, frames=False)
     if not source.fetched:
         return None
     source.url = url

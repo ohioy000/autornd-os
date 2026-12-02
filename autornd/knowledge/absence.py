@@ -332,7 +332,11 @@ def prove(terms: dict[int, list[str]], read: dict[str, Any], request: str = "") 
         if len(words) < MIN_TERMS:
             continue
         for url, page in read.items():
-            if len(page.text) < MIN_PROOF_PAGE_CHARS:
+            # Runs of space count as one: a scan whose text layer was one
+            # stamp and 652 line breaks counted 664 and proved an absence
+            # (final audit, 2026-12-02), the X3 case at a larger size. Prose
+            # keeps its length, so the measured cut does not move.
+            if len(" ".join(page.text.split())) < MIN_PROOF_PAGE_CHARS:
                 continue
             if any(texts[url].has(word) for word in words):
                 continue
