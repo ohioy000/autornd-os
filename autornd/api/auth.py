@@ -31,6 +31,28 @@ def _is_loopback(request: Request) -> bool:
     return host in _LOOPBACK_HOSTS or host.startswith("127.")
 
 
+def _named_locally(request: Request) -> bool:
+    """Does the request name this machine in its Host header?
+
+    Owner's ruling, 2026-12-02 (final audit S6-1): the loopback rule read only
+    the socket peer, so a hostile web page could rebind its own name to
+    127.0.0.1 and have the visitor's browser start runs and change settings on
+    a server with no key. The browser still sends the page's own name as Host,
+    so a loopback caller is trusted only when Host is a name for this machine.
+    """
+    host = request.headers.get("host", "").strip().lower()
+    if host.startswith("["):
+        host = host[1:].split("]", 1)[0]
+    elif host.count(":") == 1:
+        host = host.split(":", 1)[0]
+    return host in _LOOPBACK_HOSTS or host.startswith("127.")
+
+
+def _is_local_caller(request: Request) -> bool:
+    """A loopback peer that names this machine: the caller the rule trusts."""
+    return _is_loopback(request) and _named_locally(request)
+
+
 _UNAUTHENTICATED_REMOTE_FIX = (
     "This server has no authentication configured and serves loopback callers "
     "only. Set API_KEY or JWT_SECRET in .env to serve remote callers — accounts "
@@ -106,7 +128,7 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
         # authentication setting. Login stays public — it needs the password of
         # an account that already exists, which only the owner could have
         # created.
-        if request.url.path == "/api/auth/register" and not _is_loopback(request):
+        if request.url.path == "/api/auth/register" and not _is_local_caller(request):
             return JSONResponse(status_code=403,
                                 content={"detail": _REGISTRATION_FIX})
 
@@ -114,7 +136,7 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
         # deliberately opened it (logged at startup, reported by /api/health).
         if (not settings.api_key and not settings.jwt_secret
                 and not settings.allow_unauthenticated_remote
-                and not _is_loopback(request)):
+                and not _is_local_caller(request)):
             return JSONResponse(status_code=403,
                                 content={"detail": _UNAUTHENTICATED_REMOTE_FIX})
 

@@ -280,7 +280,7 @@ async def api_client(db_session):
     app.dependency_overrides[get_session] = _override_session
 
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://localhost") as client:
         yield client
 
     app.dependency_overrides.clear()

@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from autornd.api.auth import _is_loopback
+from autornd.api.auth import _is_local_caller
 from autornd.config import settings
 from autornd.database import get_session
 from autornd.engine.workflow import (
@@ -1272,7 +1272,7 @@ async def update_settings(body: SettingsUpdate, request: Request):
 
     # Ruling D45 (3): loopback only. A runtime change applies to every run in
     # flight, so it is not a remote caller's to make.
-    if not _is_loopback(request):
+    if not _is_local_caller(request):
         raise HTTPException(
             403, "Runtime settings are for loopback callers only; change "
                  "them in .env or from this machine.")
@@ -1388,7 +1388,7 @@ async def switch_profile(name: str, request: Request):
 
     # Ruling D45 (3): swapping the profile rewrites every specialist prompt
     # for every run in flight — loopback only, like the settings it shadows.
-    if not _is_loopback(request):
+    if not _is_local_caller(request):
         raise HTTPException(
             403, "Switching profiles is for loopback callers only; set "
                  "AUTORND_PROFILE in .env or use this machine.")
