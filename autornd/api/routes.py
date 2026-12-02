@@ -304,8 +304,18 @@ def _figures(result: dict) -> list[tuple[str, str]]:
         value = f"{value:.15g}"
     text = _THOUSANDS.sub("", f"{value} {result.get('unit') or ''}")
     return list(dict.fromkeys(
-        (("-" if sign else "") + number, word[:4].casefold())
+        (("-" if sign else "") + number, word.casefold())
         for sign, number, word in _FIGURE.findall(text)))
+
+
+# The word after a number on the page, when it is one.
+_NEXT_WORD = re.compile(r"[\s-]*([a-z]{3,})")
+
+
+def _unit(word: str) -> str | None:
+    """The one spelling of a unit `checks` knows, or None for any other word."""
+    word = word.casefold()
+    return checks._UNIT_ALIASES.get(word) or checks._UNIT_ALIASES.get(word.rstrip("s"))
 
 
 def _stands(number: str, word: str, found: str) -> bool:
@@ -323,9 +333,19 @@ def _stands(number: str, word: str, found: str) -> bool:
         # after a digit is a sign there.
         whole = rf"(?<![\d.])(?<!(?<!\d)-)(?<!\u2212){re.escape(number)}(?!\d|\.\d)"
     if len(number) >= 2:
-        return re.search(whole, found) is not None
+        # A unit on both sides must be the same unit: 25 minutes was confirmed
+        # by a page's 25 hours (owner's ruling, 2026-12-02, final audit S5-1).
+        # A page that names no unit, or a word that is not a unit, stands as
+        # before.
+        mine = _unit(word)
+        for match in re.finditer(whole, found):
+            after = _NEXT_WORD.match(found, match.end())
+            theirs = _unit(after.group(1)) if after else None
+            if mine is None or theirs is None or theirs == mine:
+                return True
+        return False
     return bool(word) and re.search(
-        whole + rf"[\s-]{{0,3}}{re.escape(word)}", found) is not None
+        whole + rf"[\s-]{{0,3}}{re.escape(word[:4])}", found) is not None
 
 
 def _handed_on(sources: list[dict], beside_the_point: bool = False,
