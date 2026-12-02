@@ -399,3 +399,29 @@ class TestTheGreenButBlockedGap:
             "rework_review": {"ship": True, "verdict": "yes", "findings": []}})
 
         assert state.status == "completed"
+
+
+@pytest.mark.asyncio
+class TestARecoveredBlockDoesNotRerunTheBuildLoop:
+    """Owner's ruling, 2026-12-02 (final audit S2-3): after `blocked_gate` routed
+    to escalation and the recovery ran to its end, the build loop went on to
+    the rest of its body and judged the recovered work a second time."""
+
+    async def test_the_build_loop_ends_where_its_gate_routed(self):
+        calls = {"n": 0}
+
+        def implement(state):
+            calls["n"] += 1
+            return TestTheGateRoutes.BLOCKED if calls["n"] == 1 else IMPL
+
+        state, runner = await _run({**BASE, "implement": implement,
+                                    "validate": {"green": True},
+                                    "escalation": {"requires_human": False}})
+        assert "recovery_loop" in state.outputs
+        after = state.path[state.path.index("blocked_gate") + 1:]
+        start = after.index("escalation")
+        # Nothing of build_loop's body runs between the gate and the escalation,
+        # and after the recovery the next node is off the loop.
+        assert start == 0
+        assert state.outputs["build_loop"]["routed_to"] == "escalation"
+        assert after.count("domain_review") == runner.ai_calls.count("implement") - 1

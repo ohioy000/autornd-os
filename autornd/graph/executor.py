@@ -1276,6 +1276,20 @@ class GraphExecutor:
                 if not await self._execute(member, state):
                     state.iteration = 0
                     return False
+                # A gate in the body that routed has handed the run to its
+                # sub-graph, which has run to its end. The loop ends there, as
+                # it does after `on_exhausted` (owner's ruling, 2026-12-02,
+                # final audit S2-3): it had gone on to the rest of its body and
+                # judged the recovered work a second time, and could iterate
+                # into the sub-graph again.
+                if member.kind is NodeKind.GATE and isinstance(
+                        state.outputs.get(member.id), dict) and state.outputs[
+                        member.id].get("routed_to"):
+                    state.iteration = 0
+                    state.outputs[node.id] = {
+                        "converged": False, "iterations": attempt,
+                        "routed_to": state.outputs[member.id]["routed_to"]}
+                    return True
             if self._test(node.until or "", state, node.id):
                 state.iteration = 0
                 state.outputs[node.id] = {"converged": True, "iterations": attempt}
