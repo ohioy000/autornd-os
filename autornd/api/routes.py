@@ -1222,7 +1222,9 @@ async def get_settings():
             continue
         val = getattr(settings, field_name)
         if field_name in SENSITIVE_FIELDS and val:
-            val = "****" + val[-4:] if len(val) > 4 else "****"
+            # No character of a secret is shown (owner's ruling, 2026-12-02,
+            # final audit S6-2): the last four had been, to any signed-in account.
+            val = "****"
         elif field_name == "database_url" and val:
             # A database address can carry a password; it was shown whole to
             # any signed-in account (final audit, 2026-12-02).
