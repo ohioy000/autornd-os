@@ -286,6 +286,8 @@ def _require(raw: dict[str, Any], key: str, node_id: str) -> Any:
 
 
 def _parse_node(raw: dict[str, Any]) -> Node:
+    if not isinstance(raw, dict):
+        raise SpecError(f"every node must be a mapping (offending entry: {raw!r})")
     node_id = raw.get("id")
     if not node_id:
         raise SpecError(f"every node needs an 'id' (offending entry: {raw!r})")
@@ -337,6 +339,18 @@ def _parse_node(raw: dict[str, Any]) -> Node:
         _require(raw, "check", node_id)
     if kind is NodeKind.GATE:
         _require(raw, "condition", node_id)
+        # A gate with nowhere to send a failure ended the run "completed" with
+        # its downstream nodes never run (final audit, 2026-12-02).
+        _require(raw, "on_fail", node_id)
+    if node.on_exhausted_status is not None and node.on_exhausted_status not in TERMINAL_STATUSES:
+        raise SpecError(
+            f"loop '{node_id}' has on_exhausted_status {node.on_exhausted_status!r}, which is not a "
+            f"terminal status ({', '.join(sorted(TERMINAL_STATUSES))})")
+    if isinstance(node.max_iterations, bool) or (
+            isinstance(node.max_iterations, int) and node.max_iterations < 1):
+        raise SpecError(
+            f"loop '{node_id}' sets max_iterations to {node.max_iterations!r}; a bound is a whole "
+            f"number of at least 1 or the name of a setting")
     if node.is_loop and not node.until:
         raise SpecError(f"loop node '{node_id}' needs an 'until' condition")
     if not isinstance(node.advisory, bool):
@@ -405,6 +419,18 @@ def parse(data: dict[str, Any]) -> WorkflowSpec:
                 f"loop '{node.id}' sets both on_exhausted and "
                 f"on_exhausted_status; it can hand off or end, not both"
             )
+
+    # A loop that owns itself, or two loops that own each other, took every
+    # node off the schedule: the run completed with nothing run (final audit,
+    # 2026-12-02).
+    owner = {member: node.id for node in nodes for member in node.body}
+    for node in nodes:
+        walked, current = {node.id}, node.id
+        while current in owner:
+            current = owner[current]
+            if current in walked:
+                raise SpecError(f"loop ownership of '{node.id}' runs in a circle through '{current}'")
+            walked.add(current)
 
     offered = data.get("offered", False)
     if not isinstance(offered, bool):

@@ -481,7 +481,7 @@ Original request:
     results = await asyncio.gather(*[_check(s) for s in reviewers])
 
     for result in results:
-        for b in result.get("blockers", []):
+        for b in _items(result.get("blockers")):
             all_blockers.append(b)
 
     # Ruling D46 (2): feasibility runs after the plan gate and cannot stop a
@@ -530,6 +530,26 @@ def build_domain_checks(domains: list[object]) -> str:
         "note, never a reason to fail\nthe work.\n"
         + "\n".join(f"- {c}" for c in seen)
     )
+
+
+def _items(value: object) -> list:
+    """A list field of an unchecked reply, read as a list.
+
+    These replies are not validated against a schema, and a model's null, or a
+    string such as "none", crashed the run after every reviewer was paid, or was
+    read letter by letter (final audit, 2026-12-02). Anything but a list is no
+    entries."""
+    return value if isinstance(value, list) else []
+
+
+def _words(value: object) -> str:
+    """A text field of an unchecked reply, read as text: null is empty, a list is
+    joined (final audit, 2026-12-02: a null or list verdict raised TypeError)."""
+    if value is None:
+        return ""
+    if isinstance(value, list):
+        return " ".join(str(v) for v in value if v is not None)
+    return str(value)
 
 
 def lead_for_domain(domain: object) -> str:
@@ -655,7 +675,7 @@ async def run_domain_review(
     concerns: list[DomainConcern] = []
     critical = False
     for result in results:
-        for raw in result.get("concerns", []):
+        for raw in _items(result.get("concerns")):
             try:
                 concern = DomainConcern.model_validate(raw)
             except ValidationError:
@@ -1341,7 +1361,7 @@ Original request:
     quorate = len(successful) >= quorum
 
     for result in successful:
-        for f in result.get("findings", []):
+        for f in _items(result.get("findings")):
             # Normalise before reading a key off it. ReviewFinding accepts a
             # bare string, and a dict carrying its detail under any of eight
             # aliases — leniency added because a review using `issue` instead of
@@ -1389,7 +1409,7 @@ Original request:
     # into the verdict's ship.
     ship = quorate and not any_blocking
 
-    verdicts_text = " | ".join(r.get("verdict", "") for r in successful)
+    verdicts_text = " | ".join(_words(r.get("verdict")) for r in successful)
     who = ", ".join(f"{n['specialist']} ({n['failure_class']})" for n in not_reviewed)
     if not quorate:
         synthesis = (f"Blocked. The review did not complete: {len(successful)} of "
