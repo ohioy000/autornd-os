@@ -1358,3 +1358,35 @@ class TestAQuoteIsFoundAsWholeWordsWithItsUnits:
 
     def test_other_words_may_differ_in_case(self):
         assert quote_found("THE SUPPLY IS 30 V. output power", self.PAGE)
+
+
+class TestARefusalListingLapsesAndASlowDownIsNoRefusal:
+    """Owner's ruling, 2026-12-02 (final audit S3-6)."""
+
+    URL = "https://slow.example.org/page"
+
+    @staticmethod
+    def _refused(reason):
+        from types import SimpleNamespace
+        return SimpleNamespace(fetched=False, reason=reason)
+
+    def test_a_429_does_not_list_a_site(self):
+        research.reset_unreadable_sites()
+        for _ in range(research.REFUSALS_TO_LIST + 1):
+            research._note_fetch(self.URL, self._refused("HTTP 429"))
+        assert research.unreadable_sites() == {}
+
+    def test_a_listing_lapses_after_its_hour(self, monkeypatch):
+        research.reset_unreadable_sites()
+        clock = [1000.0]
+        monkeypatch.setattr(research.time, "monotonic", lambda: clock[0])
+        for _ in range(research.REFUSALS_TO_LIST):
+            research._note_fetch(self.URL, self._refused("HTTP 403"))
+        assert "slow.example.org" in research.unreadable_sites()
+        clock[0] += research.UNREADABLE_SITE_SECONDS - 1
+        assert "slow.example.org" in research.unreadable_sites()
+        clock[0] += 1
+        assert research.unreadable_sites() == {}
+        research._note_fetch(self.URL, self._refused("HTTP 403"))
+        assert research.unreadable_sites() == {}, "the count starts again"
+        research.reset_unreadable_sites()

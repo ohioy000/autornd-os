@@ -33,6 +33,7 @@ import asyncio
 import logging
 import math
 import re
+import time
 import unicodedata
 from urllib.parse import urlsplit
 from dataclasses import dataclass, field
@@ -84,20 +85,40 @@ def reset_refused_lookups() -> None:
 # listed: in the sweep of 2026-11-14 one challenge page from ecfr.gov, which
 # had been read all day, listed it, and the lookups told to avoid it then
 # got the rule's figure wrong in 3 of 8 answers.
+#
+# Owner's ruling, 2026-12-02 (final audit S3-6): "HTTP 429" is a site asking us
+# to slow down, not refusing us, so it is no longer counted; and a listing
+# lapses after UNREADABLE_SITE_SECONDS, where it had lasted the whole process
+# (a long-running server never read the site again). The hour is chosen, not
+# measured: long enough to cover one run's lookups, short enough that a site
+# that was down this morning is tried again this afternoon.
 _unreadable_sites: dict[str, str] = {}
+_listed_at: dict[str, float] = {}
 _refusals: dict[str, int] = {}
 _read_sites: set[str] = set()
-_REFUSALS = ("HTTP 401", "HTTP 403", "HTTP 429", "HTTP 451")
+_REFUSALS = ("HTTP 401", "HTTP 403", "HTTP 451")
 REFUSALS_TO_LIST = 2
+UNREADABLE_SITE_SECONDS = 3600.0
+
+
+def _current_unreadable() -> dict[str, str]:
+    """The listing, with every entry older than UNREADABLE_SITE_SECONDS taken off."""
+    now = time.monotonic()
+    for site in [s for s, at in _listed_at.items() if now - at >= UNREADABLE_SITE_SECONDS]:
+        _unreadable_sites.pop(site, None)
+        _listed_at.pop(site, None)
+        _refusals.pop(site, None)
+    return _unreadable_sites
 
 
 def unreadable_sites() -> dict[str, str]:
     """The sites listed as refusing to be read, with the last reason."""
-    return dict(_unreadable_sites)
+    return dict(_current_unreadable())
 
 
 def reset_unreadable_sites() -> None:
     _unreadable_sites.clear()
+    _listed_at.clear()
     _refusals.clear()
     _read_sites.clear()
 
@@ -114,10 +135,13 @@ def _note_fetch(url: str, source) -> None:
     if source.fetched:
         _read_sites.add(site)
         _unreadable_sites.pop(site, None)
+        _listed_at.pop(site, None)
     elif (site not in _read_sites
           and (source.reason in _REFUSALS or "challenge page" in source.reason)):
         _refusals[site] = _refusals.get(site, 0) + 1
         if _refusals[site] >= REFUSALS_TO_LIST:
+            if site not in _unreadable_sites:
+                _listed_at[site] = time.monotonic()
             _unreadable_sites[site] = source.reason
 
 
@@ -815,7 +839,7 @@ async def _read_documents(near: dict[str, str], terms: set[str],
     """
     urls = [u for u in near
             if not (settings.lookup_avoid_unreadable
-                     and _site(u) in _unreadable_sites)][:MAX_DOCUMENTS]
+                     and _site(u) in _current_unreadable())][:MAX_DOCUMENTS]
     pages = await asyncio.gather(*(fetch_source(u) for u in urls))
     quotes: list[Quote] = []
     documents: list[dict] = []
@@ -936,9 +960,9 @@ def _recall(question: str) -> Finding | None:
 
 
 def _avoid_clause() -> str:
-    if not settings.lookup_avoid_unreadable or not _unreadable_sites:
+    if not settings.lookup_avoid_unreadable or not _current_unreadable():
         return ""
-    return DOCUMENTS_AVOID_PROMPT.format(sites=", ".join(sorted(_unreadable_sites)))
+    return DOCUMENTS_AVOID_PROMPT.format(sites=", ".join(sorted(_current_unreadable())))
 
 
 # The most of one quoted passage a source record carries.
