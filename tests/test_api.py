@@ -506,6 +506,12 @@ nodes:
         from sqlalchemy import select
         from tests.test_watchdog import REQUEST
 
+        # Since the final audit of 2026-12-02 the loader refuses an unknown
+        # on_exhausted_status; this test is of the engine's own guard behind
+        # it, so the loader is let through for this one status.
+        from autornd.graph import spec as spec_module
+        monkeypatch.setattr(spec_module, "TERMINAL_STATUSES",
+                            spec_module.TERMINAL_STATUSES | {"frobnicate"})
         workflow_file = tmp_path / "unknown-terminal.yaml"
         workflow_file.write_text(self.UNKNOWN_TERMINAL_WORKFLOW)
         monkeypatch.setattr(settings, "autornd_workflow", str(workflow_file))

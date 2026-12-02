@@ -86,7 +86,7 @@ class TestJWT:
 
 @pytest.mark.asyncio
 class TestPerUserWorkflows:
-    async def test_workflows_filtered_by_user(self, api_client):
+    async def test_workflows_filtered_by_user(self, api_client, db_session):
         r1 = await api_client.post("/api/auth/register", json={
             "username": "user1", "email": "u1@test.com", "password": "testpass123"
         })
@@ -96,11 +96,18 @@ class TestPerUserWorkflows:
         })
         t2 = r2.json()["data"]["token"]
 
-        # user1 won't see user2's workflows (and vice versa)
+        # Final audit, 2026-12-02: this test created no run, so both lists were empty whatever the
+        # filter did, and dropping the filter failed nothing. Each account now owns a run.
+        from autornd.models.workflow import Workflow, WorkflowStatus
+        db_session.add_all([
+            Workflow(request="user1's own", status=WorkflowStatus.COMPLETED, user_id=r1.json()["data"]["id"]),
+            Workflow(request="user2's own", status=WorkflowStatus.COMPLETED, user_id=r2.json()["data"]["id"])])
+        await db_session.commit()
+
         resp1 = await api_client.get("/api/workflows", headers={"Authorization": f"Bearer {t1}"})
         resp2 = await api_client.get("/api/workflows", headers={"Authorization": f"Bearer {t2}"})
-        assert resp1.json()["data"] == []
-        assert resp2.json()["data"] == []
+        assert [w["request"] for w in resp1.json()["data"]] == ["user1's own"]
+        assert [w["request"] for w in resp2.json()["data"]] == ["user2's own"]
 
     async def test_workflow_detail_is_scoped_to_owner(self, api_client, db_session):
         """Regression: /api/workflows/{id} selected on id alone, so any account
@@ -189,3 +196,67 @@ class TestRegistrationInputContract:
             "username": "ab", "email": "ab@test.com", "password": "testpass123"
         })
         assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+class TestTheApiAnswersWhatItCannotServeWithAFourHundred:
+    """Final audit, 2026-12-02 (slice 6): each of these answered 500, or answered with too much."""
+
+    async def test_the_settings_never_show_a_database_password(self, api_client, monkeypatch):
+        from autornd import config
+        monkeypatch.setattr(config.settings, "database_url", "postgresql+asyncpg://user:s3cret@db.example/rnd")
+        data = (await api_client.get("/api/settings")).json()["data"]
+        assert "s3cret" not in data["database_url"] and "db.example" in data["database_url"]
+
+    async def test_a_key_that_is_not_ascii_is_refused_not_crashed_on(self, api_client, monkeypatch):
+        from autornd import config
+        monkeypatch.setattr(config.settings, "api_key", "owner-key")
+        resp = await api_client.get("/api/workflows", headers={"Authorization": "Bearer caf\u00e9".encode("latin-1")})
+        assert resp.status_code != 500
+
+    async def test_an_unknown_profile_is_a_404_and_changes_nothing(self, api_client):
+        from autornd import config
+        before = config.settings.autornd_profile
+        resp = await api_client.put("/api/settings", json={"autornd_profile": "nonexistent"})
+        assert resp.status_code == 404
+        assert config.settings.autornd_profile == before
+        assert (await api_client.post("/api/profiles/nonexistent")).status_code == 404
+
+    async def test_an_id_the_database_cannot_hold_is_not_found(self, api_client):
+        resp = await api_client.get("/api/workflows/99999999999999999999")
+        assert resp.status_code == 404
+
+    @pytest.mark.parametrize("query", ["limit=-1", "limit=0", "limit=100000", "offset=-5"])
+    async def test_a_list_size_out_of_bounds_is_refused(self, api_client, query):
+        assert (await api_client.get(f"/api/workflows?{query}")).status_code == 422
+
+    async def test_a_sync_run_gives_back_its_place_at_the_gate(self, api_client, monkeypatch):
+        from autornd.api import routes
+
+        class Engine:
+            def __init__(self, client, session):
+                pass
+
+            async def execute(self, request, workflow=None, workflow_file=None):
+                return workflow
+        monkeypatch.setattr(routes, "WorkflowEngine", Engine)
+        resp = await api_client.post("/api/workflows/sync", json={"request": "Size a 12 V fuse for a 4 A load."})
+        assert resp.status_code == 200
+        assert routes._run_gate.count() == 0
+
+
+@pytest.mark.asyncio
+class TestTheServerEndsStrandedRunsWhenItStarts:
+    async def test_the_start_up_calls_the_sweep(self, monkeypatch):
+        """Final audit, 2026-12-02: replacing the call with `stranded = 0` failed no test."""
+        from unittest.mock import AsyncMock
+
+        from autornd import main
+        from autornd.routing import openrouter
+        sweep = AsyncMock(return_value=0)
+        monkeypatch.setattr(main, "init_db", AsyncMock())
+        monkeypatch.setattr(main, "end_stranded_runs", sweep)
+        monkeypatch.setattr(openrouter, "check_models", AsyncMock(side_effect=RuntimeError("offline")))
+        async with main.lifespan(main.app):
+            pass
+        sweep.assert_awaited_once()

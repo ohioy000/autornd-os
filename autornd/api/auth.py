@@ -133,7 +133,10 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
                 return await call_next(request)
 
         # Fall back to API key
-        if settings.api_key and token and secrets.compare_digest(token, settings.api_key):
+        # Bytes, not str: compare_digest refuses a str that is not ASCII, and a
+        # token of "café" answered 500 (final audit, 2026-12-02).
+        if settings.api_key and token and secrets.compare_digest(
+                token.encode("utf-8"), settings.api_key.encode("utf-8")):
             request.state.user_id = None
             request.state.username = None
             return await call_next(request)
