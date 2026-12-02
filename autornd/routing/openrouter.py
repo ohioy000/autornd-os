@@ -759,6 +759,9 @@ class OpenRouterClient:
     RETRY_READ_ERROR = "read_error"
     # The 504 retry (2026-11-24): the gateway aborted the call. Counted as its own class.
     RETRY_GATEWAY_TIMEOUT = "gateway_timeout"
+    # The re-post of a reply with no choices array, counted since the final
+    # audit of 2026-12-02 found it the one retry that booked nothing.
+    RETRY_NO_CHOICES = "no_choices"
 
     def _count_retry(self, kind: str) -> None:
         self.retries_by_kind[kind] = self.retries_by_kind.get(kind, 0) + 1
@@ -903,17 +906,33 @@ class OpenRouterClient:
         transport fault. A backoff interrupted before the retry leaves
         releases the retry's reservation and marks the holder, as there.
         """
-        self._fail_call(function, model, "error_status",
-                        reservation_holder[0])
-        reservation_holder[0] = self._guard_spend(
-            function, model, prompt_bytes, max_tokens)
-        self._in_flight += 1
-        self._count_retry(self.RETRY_GATEWAY_TIMEOUT)
         delay = _GATEWAY_TIMEOUT_BACKOFF_S * (2 ** (attempt - 1))
         logger.warning(
             "504 for %s (attempt %d/%d) — the gateway aborted the call, "
             "retrying in %.1fs", model, attempt,
             _GATEWAY_TIMEOUT_ATTEMPTS, delay)
+        return await self._retry_dispatched(
+            client, payload, model, function, prompt_bytes, max_tokens,
+            reservation_holder, delay, self.RETRY_GATEWAY_TIMEOUT)
+
+    async def _retry_dispatched(
+            self, client: httpx.AsyncClient, payload: dict[str, Any],
+            model: str, function: str, prompt_bytes: int, max_tokens: int,
+            reservation_holder: list[Any], delay: float,
+            kind: str) -> httpx.Response:
+        """A retry of an attempt that was dispatched and failed: the failed
+        attempt keeps its worst case, the retry is re-checked against what
+        remains, and a backoff interrupted before the retry leaves releases
+        the retry's reservation. Shared by the 504 retry and, since the final
+        audit of 2026-12-02, the re-post of a reply with no choices array,
+        which had re-posted up to six times under one reservation and booked
+        only the last attempt."""
+        self._fail_call(function, model, "error_status",
+                        reservation_holder[0])
+        reservation_holder[0] = self._guard_spend(
+            function, model, prompt_bytes, max_tokens)
+        self._in_flight += 1
+        self._count_retry(kind)
         try:
             await asyncio.sleep(delay)
         except BaseException:
@@ -1233,16 +1252,13 @@ class OpenRouterClient:
                     model, attempt, _RATE_LIMIT_ATTEMPTS,
                     resp.status_code, delay, resp.text[:200],
                 )
-                await asyncio.sleep(delay)
                 # The re-post is a dispatch like the others:
-                # a record-MAC alert on it is the same
-                # condition of the connection, retried and
-                # accounted the same way (the 2026-10-10
-                # review's fourth post site).
-                resp = await self._post_retrying_transient_faults(
-                    client, "/chat/completions", payload, model,
-                    function, prompt_bytes, max_tokens,
-                    reservation_holder)
+                # the failed attempt keeps its worst case and
+                # the re-post is guarded (_retry_dispatched).
+                resp = await self._retry_dispatched(
+                    client, payload, model, function, prompt_bytes,
+                    max_tokens, reservation_holder, delay,
+                    self.RETRY_NO_CHOICES)
                 _raise_for_status(resp, "chat/completions")
                 data = resp.json()
             choices = (data.get("choices")
@@ -1265,7 +1281,9 @@ class OpenRouterClient:
             ]
             citations = [c for c in citations if c]
             provider = data.get("provider")
-            usage = data.get("usage", {})
+            # `or {}`: a reply of "usage": null raised AttributeError after the
+            # call was paid (final audit, 2026-12-02).
+            usage = data.get("usage") or {}
 
             if not content.strip():
                 logger.warning(
@@ -1274,8 +1292,8 @@ class OpenRouterClient:
                     model, provider, finish_reason,
                     usage.get("completion_tokens"), max_tokens,
                 )
-            prompt_tokens = usage.get("prompt_tokens", 0)
-            completion_tokens = usage.get("completion_tokens", 0)
+            prompt_tokens = usage.get("prompt_tokens") or 0
+            completion_tokens = usage.get("completion_tokens") or 0
 
             reported = (data.get("usage") or {}).get("cost")
             if reported is not None:

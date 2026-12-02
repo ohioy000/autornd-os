@@ -316,10 +316,14 @@ class TestATransientTLSAlertIsRetried:
                             orm._TRANSIENT_TLS_BACKOFF_S], (
             "the no-choices backoff, then the retry's")
         assert client.retries_by_kind.get("transient_tls") == 1
+        # Since the final audit of 2026-12-02 the no-choices attempt,
+        # which was dispatched, keeps its own worst case too; this test
+        # had pinned the one entry that left it out.
+        assert client.retries_by_kind.get("no_choices") == 1
         assert [f["kind"] for f in client.failed_after_dispatch] == [
-            "SSLError"]
+            "error_status", "SSLError"]
         assert client.unreconciled_liability == pytest.approx(
-            0.05, abs=1e-6)
+            0.10, abs=1e-6)
 
 
 class TestAServerDisconnectIsRetried:

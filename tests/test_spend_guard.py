@@ -338,6 +338,42 @@ class TestTheCallCeilingIsCheckedBeforeDispatch:
         assert "ceiling 2" in str(exceeded.value)
 
 
+class TestTheGuardsBoundariesHold:
+    """Final audit, 2026-12-02 (slice 1): two guarded lines could be broken with no test failing, the
+    exact-fit boundary of the spend guard and the in-flight count of the call ceiling."""
+
+    async def test_a_call_whose_worst_case_exactly_fits_is_made(self, rates):
+        requests: list = []
+        client = _client(requests)
+        model = client.get_model("escalation")
+        rates[model] = (0.0, 1e-5)
+        client.spend_ceiling = 10_000 * 1e-5      # the worst case, to the last bit
+        await client.chat("escalation", "sys", "user", max_tokens=10_000)
+        assert requests == [model]
+
+    async def test_calls_in_flight_count_against_the_call_ceiling(self, rates):
+        import asyncio
+        release = asyncio.Event()
+        requests: list = []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(1)
+            await release.wait()
+            return httpx.Response(200, json={
+                "choices": [{"message": {"content": json.dumps(UNION)}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "cost": 0.001}})
+        client = OpenRouterClient(api_key="test-key", base_url="https://router.test/api/v1")
+        client._client = httpx.AsyncClient(base_url=client.base_url, transport=httpx.MockTransport(handler))
+        client.call_ceiling = 2
+        calls = [asyncio.create_task(client.chat("escalation", "s", "u", max_tokens=10)) for _ in range(3)]
+        while len(requests) < 2 and not any(c.done() for c in calls):
+            await asyncio.sleep(0)
+        release.set()
+        outcomes = await asyncio.gather(*calls, return_exceptions=True)
+        assert sum(isinstance(o, BudgetExceeded) for o in outcomes) == 1
+        assert len(requests) == 2
+
+
 class TestUnratedIsNotFree:
     """Ruling D49, properties 1 and 2 (ARCH-20261002-116): a model the
     catalogue does not fully price is unknown, not free, and a
