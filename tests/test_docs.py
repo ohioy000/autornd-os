@@ -427,6 +427,11 @@ class TestTheReadmeListsAreTheRealThing:
         found = _DOLLARS.findall(self._readme())
         assert not found, f"the README states dollar figures again: {found}"
 
+    def test_the_env_example_states_no_dollar_figures(self):
+        """Owner's ruling, 2026-12-02 (final audit S8-12): rule 4 says no prices in config."""
+        found = _DOLLARS.findall((ROOT / ".env.example").read_text(encoding="utf-8"))
+        assert not found, f".env.example states dollar figures again: {found}"
+
     def test_the_readme_cites_no_ruling_numbers(self):
         found = _RULING.findall(self._readme())
         assert not found, f"the README cites rulings a reader cannot look up: {found}"
