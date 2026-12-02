@@ -167,8 +167,11 @@ uvicorn autornd.main:app --port 8100                 # run the API
 10. **Private corpora never enter this repo** — `profiles/milkhouse.yaml` stays untracked.
 11. **Commit messages are prose naming what was measured or changed**, not bullet lists; `git log` is
     the reference. Single-quote dollar figures.
-12. **Schema changes to the DB are destructive — there is no Alembic.** Say so when you propose one
-    (`autornd/database.py` creates tables from metadata at startup).
+12. **A schema change is a numbered migration, added at the end and never edited once released.**
+    There is no Alembic: `autornd/database.py` creates missing tables from metadata at startup, then
+    runs each `@migration(N)` step above the stamped version and refuses a newer database
+    (`SchemaTooNew`). A step must be safe on a database that already has its change. A step that
+    drops or rewrites data is destructive; say so when you propose one.
 
 ## Gotchas
 
