@@ -425,3 +425,22 @@ class TestARecoveredBlockDoesNotRerunTheBuildLoop:
         assert start == 0
         assert state.outputs["build_loop"]["routed_to"] == "escalation"
         assert after.count("domain_review") == runner.ai_calls.count("implement") - 1
+
+
+class TestAnAskWrittenAsTextIsItsNumber:
+    """Owner's ruling, 2026-12-02 (final audit S5-3): the gate read an ask of "1"
+    as a quote and let the block pass, while the delivery read it as ask 1."""
+
+    def test_the_verdict_reads_digits_as_the_number_and_the_gate_blocks(self):
+        from autornd.models.verdicts import ImplementVerdict
+        verdict = ImplementVerdict.model_validate({**IMPL, "blocked_on": [
+            {"ask": " 1 ", "why": "no source available to verify it"}],
+            "not_stated": [{"ask": "2", "why": "none"}]})
+        assert verdict.blocked_on[0].ask == 1 and verdict.not_stated[0].ask == 2
+        r = unmet(blocked_on=[b.model_dump() for b in verdict.blocked_on], asks=ASKS, request=REQUEST)
+        assert not r.passed
+
+    def test_a_quote_is_still_a_quote(self):
+        from autornd.models.verdicts import BlockedOnAsk
+        assert BlockedOnAsk.model_validate({"ask": "retry with exponential backoff"}).ask == \
+            "retry with exponential backoff"

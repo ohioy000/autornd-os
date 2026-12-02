@@ -280,6 +280,17 @@ class BlockedOnAsk(BaseModel):
             return {"ask": value}
         return value
 
+    @field_validator("ask", mode="before")
+    @classmethod
+    def _a_number_written_as_text_is_the_number(cls, value: Any) -> Any:
+        # Owner's ruling, 2026-12-02 (final audit S5-3): an ask of "1" was read
+        # as a quote by the gate, which found no such quote and let the block
+        # pass, while the delivery read it as ask 1. Digits alone are the
+        # ask's number; any other text is still a quote.
+        if isinstance(value, str) and value.strip().isdigit():
+            return int(value.strip())
+        return value
+
     @field_validator("why", mode="before")
     @classmethod
     def _coerce_why(cls, value: Any) -> str:
