@@ -45,7 +45,7 @@ with a test proven by breaking its line.
 Four tests that pinned wrong behaviour were corrected under rule 7 (two gaps sentences, one TLS-retry
 booking, one engine-guard test fed a status the loader now refuses). Each is named in its commit.
 
-## For the owner's ruling (behaviour changes, not made)
+## For the owner's ruling (made since: see "Rulings made")
 
 | # | Finding | My recommendation |
 |---|---|---|
@@ -61,6 +61,33 @@ booking, one engine-guard test fed a status the loader now refuses). Each is nam
 | S5-5 | `coerce_cost_estimate` keeps the first three digits ('$1234.56' becomes 123), against D26 ("never invent"). | Parse the whole number or leave it empty. |
 | S8-12 | `.env.example` carries dollar prices and provider names; rule 4 says no prices. | Remove the prices. |
 | S6-2 | Secret masking shows the last four characters. | Show none. |
+
+## Rulings made (owner's approval, 2026-12-02; PR #358)
+
+The owner approved all twelve recommendations above. Each was made in its own commit, with a test proven
+by breaking its line; tests that pinned the old behaviour were corrected and are named in their commits.
+
+| # | What changed |
+|---|---|
+| S5-1 | The figure check compares units when both the answer and the page name one. |
+| S6-1 | A loopback caller is trusted only when its Host header names this machine. Registration, the no-key rule and the settings and profile routes read the one rule. The ruling named the no-key mode; registration was added because the same rebinding reaches it in every mode. |
+| S4-5 | A quote is found only as whole words, with units in their own case. Only a pair of carets or tildes is a mark, so the measured superscript of 2026-11-15 is still read. |
+| S4-2 | A chemical formula is not a part number; a part is named only as a whole word; both sides are NFKC-normalised. |
+| S1-3 | A spend stop in a recompute sample, a decision switch or an advisory node ends the run. |
+| S2-3 | A loop whose gate routed ends there, as after `on_exhausted`; the run goes on to review. |
+| S3-6 | A 429 is not a refusal. A refused-site listing lapses after an hour, a value chosen and not measured. |
+| S5-3 | An ask in `blocked_on` or `not_stated` written as digits is its number. Typed results are unchanged. |
+| S5-4 | A review finding's severity is read through `normalise_key()`. |
+| S5-5 | A cost estimate is read whole ('$1234.56' is 1234.56). |
+| S8-12 | `.env.example` has no dollar figures (ratios kept) and names no real provider; a guard checks it. |
+| S6-2 | No character of a secret is shown by the settings route. |
+
+**Replays, provider-free:**
+- **The figure check (S5-1):** the stored tally answers (749 with a lookup) confirm 699 asks before and 699 after; no answer changed.
+- **The part rule (S4-2):** the 2026-11-28 set (193 question-and-page pairs, 168 pages read again) has 9 refused before and after, 159 kept, and none changed.
+- **The quote check (S4-5):** 364 quotes of four 2026-11-15 traces were checked against their pages fetched again. Of the 287 the old check found, 275 stay found. 11 of the 12 lost are quotes the record cut at 600 characters mid-word, and the live check sees the whole quote. One is a quote the model itself ended mid-word ("all-e" for "all-environment"), which the whole-words rule now refuses.
+
+Suite on main after the merge: 2,802 passed and 2 skipped by design, out of 2,804; network guard 0. Spend '$0'.
 
 ## Not repaired, noted
 
