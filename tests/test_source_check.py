@@ -1316,3 +1316,15 @@ class TestADspaceFrameIsFollowedOnceAndOnItsHost:
                             _served({self.HOST + "/handle/10665/345329": _html(self.FRAME), **self._api()}))
         source = await fetch.fetch_source(self.HOST + "/handle/10665/345329")
         assert source.fetched and source.pages == 1
+
+
+class TestATableOnAPlainPageIsFoundAsWritten:
+    """Final audit, 2026-12-02 (slice 4): a plain-text or Markdown page prints a table's bars, and a quote
+    of its rows was read only cell by cell, so the page's own excerpt was "not found"."""
+
+    def test_a_quote_of_bar_rows_is_found_on_a_page_that_prints_the_bars(self):
+        rows = "| Nitrate | 10 mg/L |\n| Nitrite | 1 mg/L |"
+        assert quote_found(rows, "Limits\n" + rows + "\nEnd of table.")
+
+    def test_the_same_rows_are_still_found_on_a_page_that_prints_cells_with_spaces(self):
+        assert quote_found("| Nitrate | 10 mg/L |\n| Nitrite | 1 mg/L |", "Nitrate 10 mg/L Nitrite 1 mg/L")
