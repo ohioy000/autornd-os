@@ -128,11 +128,22 @@ def _configured() -> dict[str, str]:
             for t in REQUIRED_TIERS + OPTIONAL_TIERS}
 
 
-def _pins() -> dict[str, str]:
+def _pins() -> dict[str, list[str]]:
+    """Every tier-scoped entry, each tier with all its providers in order.
+
+    A dict of one provider a tier kept only the last of "engineering:A,
+    engineering:B", so the first was never checked (final audit, 2026-12-02,
+    on the US provider order)."""
     from autornd.config import settings
     order = settings.openrouter_provider_order or ""
-    return {k: v for k, v in
-            (p.split(":", 1) for p in order.split(",") if ":" in p) if v}
+    pins: dict[str, list[str]] = {}
+    for entry in order.split(","):
+        if ":" not in entry:
+            continue
+        tier, _, provider = entry.partition(":")
+        if provider.strip():
+            pins.setdefault(tier.strip(), []).append(provider.strip())
+    return pins
 
 
 def _general_pins() -> list[str]:
@@ -310,7 +321,7 @@ def _serves(endpoints: dict[str, set[str]], model: str, provider: str) -> bool |
     return _base_provider(provider) in {_base_provider(s) for s in serving}
 
 
-def check(models: dict[str, str], pins: dict[str, str],
+def check(models: dict[str, str], pins: dict[str, str | list[str]],
           known: set[str], endpoints: dict[str, set[str]],
           general: list[str] | tuple[str, ...] = ()) -> list[Finding]:
     """Pure, so the failure modes above can be simulated in a test. `pins`
@@ -328,7 +339,8 @@ def check(models: dict[str, str], pins: dict[str, str],
     def serves(model: str, provider: str) -> bool | None:
         return _serves(endpoints, model, provider)
 
-    for name, provider in pins.items():
+    for name, provider in ((n, p) for n, ps in pins.items()
+                           for p in ([ps] if isinstance(ps, str) else ps)):
         subject = f"pin {name}"
         if name not in PIN_FUNCTIONS + OPTIONAL_TIERS:
             out.append(Finding(False, subject, (

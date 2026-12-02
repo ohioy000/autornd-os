@@ -401,3 +401,19 @@ class TestTheWiringBeneathCheck:
         assert "pin ranker" in _fail_subjects(findings)
         assert any("cannot resolve endpoints" in f.detail
                    for f in findings if not f.ok)
+
+
+class TestEveryProviderOfASeatIsChecked:
+    """Final audit, 2026-12-02, on the US provider order: "engineering:A,engineering:B" was read as one
+    pin, the last, so a first provider that did not serve the model passed preflight unchecked."""
+
+    def test_the_order_is_read_with_every_provider_of_a_seat(self, monkeypatch):
+        from autornd.config import settings
+        monkeypatch.setattr(settings, "openrouter_provider_order",
+                            "engineering:Bad,engineering:Good,search:Perplexity,ranker:")
+        assert preflight._pins() == {"engineering": ["Bad", "Good"], "search": ["Perplexity"]}
+
+    def test_a_first_provider_that_does_not_serve_the_model_fails(self):
+        out = check(GOOD, {"engineering": ["Bad", "Good"]}, KNOWN, {GOOD["engineering"]: {"Good"}})
+        failing = [f for f in out if not f.ok and f.subject == "pin engineering"]
+        assert len(failing) == 1 and "Bad does not serve" in failing[0].detail

@@ -1109,6 +1109,11 @@ class RepeatedRun:
     Models are stochastic: the same request produced a passing triage on one
     run and a failing one on the next. A single result is an anecdote, so the
     unit of measurement is a pass rate and the flaky assertions are named.
+
+    For a plan-dependent scenario the criteria may differ across runs: the
+    plan each run makes sets what is checked, so a rate over such runs is a
+    rate over different checks (ruling of 2026-09-22, section 37, HANDOVER
+    B16; stated here since the final audit of 2026-12-02).
     """
 
     scenario: Scenario
@@ -1200,9 +1205,13 @@ class RepeatedReport:
                 lines.append(f"{result.scenario.id:<24}{'skip':>8}{'':>7}{'':>8}   "
                              f"{(result.runs[0].error or '')[:40]}")
                 continue
-            rate = f"{result.passes}/{len(result.runs)}"
+            # Out of the runs that ran: a repetition skipped for want of budget
+            # is not a failure, which is what the typed flag is for, and the
+            # table counted it as one (final audit, 2026-12-02).
+            ran = sum(1 for r in result.runs if not r.skipped)
+            rate = f"{result.passes}/{ran}"
             flaky = ", ".join(
-                f"{name} {count}/{len(result.runs)}"
+                f"{name} {count}/{ran}"
                 for name, count in sorted(result.flaky.items(), key=lambda i: -i[1])
             )
             # The name of a failed assertion is rarely the finding; the detail
