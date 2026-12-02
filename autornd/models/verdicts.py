@@ -204,7 +204,11 @@ class PlanVerdict(BaseModel):
             return v
         if not isinstance(v, str):
             return v
-        m = re.search(r"-?\$?\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?)", v)
+        # The thousands form needs at least one comma group (owner's ruling,
+        # 2026-12-02, final audit S5-5): with none it matched the first three
+        # digits of '$1234.56' and recovered 123, a number the text does not
+        # carry.
+        m = re.search(r"-?\$?\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)", v)
         if not m:
             return v
         try:
