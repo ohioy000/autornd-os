@@ -1328,3 +1328,33 @@ class TestATableOnAPlainPageIsFoundAsWritten:
 
     def test_the_same_rows_are_still_found_on_a_page_that_prints_cells_with_spaces(self):
         assert quote_found("| Nitrate | 10 mg/L |\n| Nitrite | 1 mg/L |", "Nitrate 10 mg/L Nitrite 1 mg/L")
+
+
+class TestAQuoteIsFoundAsWholeWordsWithItsUnits:
+    """Owner's ruling, 2026-12-02 (final audit S4-5): the check was loose. A
+    quote of 1 mW was found on a page of 1 MW, "0 V" inside "30 V", and a
+    lone caret was dropped, so "10^3" was found in a page's "103"."""
+
+    PAGE = "The supply is 30 V. Output power is 1 MW at 10^3 rpm, and the limit is 150 units in total."
+
+    def test_a_unit_in_another_case_is_another_unit(self):
+        assert not quote_found("Output power is 1 mW at 10^3 rpm", self.PAGE)
+        assert quote_found("Output power is 1 MW at 10^3 rpm", self.PAGE)
+
+    def test_a_quote_is_not_found_inside_a_longer_number(self):
+        assert not quote_found("0 V. Output power is 1 MW at 10^3 rpm", self.PAGE)
+        assert not quote_found("Output power is 1 MW at 10^3 rpm, and the limit is 15", self.PAGE)
+        assert quote_found("Output power is 1 MW at 10^3 rpm, and the limit is 150", self.PAGE)
+
+    def test_a_later_place_on_the_page_that_is_whole_is_found(self):
+        page = "At 30 V. Output power is zero, and at 0 V. Output power is zero."
+        assert quote_found("0 V. Output power is zero", page)
+
+    def test_a_lone_caret_is_the_pages_own(self):
+        assert not quote_found("Output power is 1 MW at 10^3 rpm", self.PAGE.replace("10^3", "103"))
+
+    def test_a_pair_of_carets_is_still_a_mark(self):
+        assert quote_found("The limit is 50 µg/m^3^ in any hour", "The limit is 50 µg/m3 in any hour.")
+
+    def test_other_words_may_differ_in_case(self):
+        assert quote_found("THE SUPPLY IS 30 V. output power", self.PAGE)
