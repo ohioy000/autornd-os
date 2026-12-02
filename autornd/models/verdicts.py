@@ -888,6 +888,14 @@ class ReviewFinding(BaseModel):
             return ""
         return value if isinstance(value, str) else _coerce_str(value)
 
+    @field_validator("severity", mode="after")
+    @classmethod
+    def _one_spelling_of_severity(cls, value: str) -> str:
+        # Owner's ruling, 2026-12-02 (final audit S5-4): severity was compared
+        # to "critical" and "high" as written, so a reviewer's "Critical" or
+        # " HIGH" was read as no block at all.
+        return normalise_key(value)
+
     @field_validator("kind", mode="before")
     @classmethod
     def _coerce_kind(cls, value: Any) -> str:
