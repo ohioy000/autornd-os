@@ -1146,6 +1146,12 @@ Compute the answer yourself. Return JSON with results: one entry per listed ask,
                 schema=RecomputeVerdict,
                 max_tokens=max_tokens or settings.recompute_max_tokens,
             )
+        except BudgetExceeded:
+            # A spend stop ends the run as every other call's does (owner's
+            # ruling, 2026-12-02, final audit S1-3): recorded here as a failed
+            # sample, the next sample was refused too and the run could end
+            # "completed" above its ceiling.
+            raise
         except Exception as exc:
             # ARCH-20261021-124: a failed sample is recorded and the next one
             # still runs, because nothing inside the recompute may change the

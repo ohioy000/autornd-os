@@ -739,7 +739,7 @@ class GraphExecutor:
         """Run an advisory node's work (ARCH-20261021-124). Always True.
 
         The same watchdog as `_watched`, with one difference: whatever
-        happens inside the node, the run goes on. When the work raises, or
+        happens inside the node but a spend stop, the run goes on. When the work raises, or
         the watchdog cuts it, the node's skip output is stored under its id,
         so the nodes that read it read a skip, never a pass. Nothing tests
         the reason's words; the skip is the typed field `skipped`.
@@ -752,6 +752,12 @@ class GraphExecutor:
                 async with asyncio.timeout(max(granted, 0.0)) as guard:
                     await work(node, state)
         except Exception as exc:
+            # A spend stop is the run's terminal, advisory or not (owner's
+            # ruling, 2026-12-02, final audit S1-3): stored as this node's
+            # skip, it let the run finish "completed" above its ceiling.
+            from autornd.routing.openrouter import BudgetExceeded
+            if isinstance(exc, BudgetExceeded):
+                raise
             if (isinstance(exc, TimeoutError) and granted is not None
                     and guard.expired()):
                 record.cancelled = True
