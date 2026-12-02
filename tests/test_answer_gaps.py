@@ -194,23 +194,28 @@ class TestAnAbsenceClaim:
         assert out[0].endswith("The largest page searched for it had 1,770 characters.")
         assert out[1].endswith("The largest page searched for it had 195,000 characters.")
 
-    def test_no_stored_proof_adds_no_size_and_does_not_fail(self):
+    def test_no_stored_proof_says_no_search_backs_the_claim_and_does_not_fail(self):
+        """Final audit, 2026-12-02: with no proof of absence stored, the caution said a search had found
+        none, which no search had. It now says nothing backs the claim."""
         claims = [{"ask": 1, "why": "a"}]
         for sources in ([], [("sources", {"findings": [{"proofs": [{"ask": 1}]}]})],
                         [("sources", "not a dict")]):
             out = _gaps(_run(results=[_result(1, "not_stated", "")], not_stated=claims) + sources, REQUEST)
             line = next(x for x in out if "is not stated in the document" in x)
-            assert line.endswith("and it found none.")
+            assert line.endswith("and no search of the pages read backs that.")
+            assert "found none" not in line
 
     def test_each_claimed_ask_is_told_once_what_the_claim_rests_on(self):
         claims = [{"ask": 1, "why": "a"}, {"ask": 2, "why": "b"}, {"ask": 2, "why": "again"}]
+        sources = ("sources", {"findings": [{"proofs": [
+            {"ask": 1, "chars": 5000, "url": "a"}, {"ask": 2, "chars": 6000, "url": "b"}]}]})
         out = _gaps(_run(results=[_result(1, "not_stated", ""), _result(2, "not_stated", "")],
-                         not_stated=claims), REQUEST)
+                         not_stated=claims) + [sources], REQUEST)
         assert len(out) == 2
         assert out[0].startswith("The answer says ask 1 is not stated in the document.")
         assert out[1].startswith("The answer says ask 2 is not stated in the document.")
         assert "search of the pages read in full" in out[0]
-        assert out[0].endswith("and it found none.")
+        assert out[0].endswith("The largest page searched for it had 5,000 characters.")
 
     def test_a_claim_may_name_its_ask_by_quote(self):
         out = _gaps(_run(results=[_result(1)], not_stated=[{"ask": ASK_2, "why": "b"}]), REQUEST)

@@ -131,7 +131,10 @@ def _figures(text: str) -> list[tuple[float, int, str]]:
         # 2026-11-20 (the reader beta, X20): an answer written "10^400" or
         # "1e999" made `10 ** int(exp)` raise OverflowError, which blocked the
         # whole workflow; a still larger one would build a huge integer first.
-        if exp and abs(int(exp)) > 308:
+        # The length is read first: int() refuses a string of more than 4,300
+        # digits, and "1e" with 4,400 digits after it raised ValueError
+        # (final audit, 2026-12-02).
+        if exp and (len(exp.lstrip("+-")) > 3 or abs(int(exp)) > 308):
             continue
         value = mantissa * (10 ** int(exp)) if exp else mantissa
         significant = len(digits.replace(".", "").lstrip("0")) or 1

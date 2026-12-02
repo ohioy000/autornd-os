@@ -281,8 +281,15 @@ class WorkflowDetail(WorkflowSummary):
     confirmations: list[str] = Field(default_factory=list)
 
 
-# A number as an answer states it, and the word that follows it, if any.
-_FIGURE = re.compile(r"(\d+(?:\.\d+)?)(?:[\s-]*([A-Za-z]{3,}))?")
+# A number as an answer states it, its sign, and the word that follows it,
+# if any. The sign is read since the final audit of 2026-12-02: -40 degrees
+# was confirmed by a page that said 40 degrees. A minus after a letter or a
+# digit is a hyphen or a range ("5-10"), not a sign.
+_FIGURE = re.compile(r"(?<![\w.])([-\u2212])?(\d+(?:\.\d+)?)(?:[\s-]*([A-Za-z]{3,}))?")
+# A comma between digits is a thousands separator only before exactly three
+# digits; "1,5 kW" is a decimal comma and is kept, or 15 kW would be read on a
+# page that says 1,5 kW (final audit, 2026-12-02).
+_THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 
 
 def _figures(result: dict) -> list[tuple[str, str]]:
@@ -292,10 +299,13 @@ def _figures(result: dict) -> list[tuple[str, str]]:
     if isinstance(value, bool) or value is None:
         return []
     if isinstance(value, (int, float)):
-        value = f"{value:g}"
-    text = f"{value} {result.get('unit') or ''}".replace(",", "")
+        # .15g, not g: g keeps six figures, and 1234567 was printed 1.23457e+06
+        # and never confirmed (final audit, 2026-12-02).
+        value = f"{value:.15g}"
+    text = _THOUSANDS.sub("", f"{value} {result.get('unit') or ''}")
     return list(dict.fromkeys(
-        (number, word[:4].casefold()) for number, word in _FIGURE.findall(text)))
+        (("-" if sign else "") + number, word[:4].casefold())
+        for sign, number, word in _FIGURE.findall(text)))
 
 
 def _stands(number: str, word: str, found: str) -> bool:
@@ -305,7 +315,13 @@ def _stands(number: str, word: str, found: str) -> bool:
     every page ("5", "(1)"), so it counts only with its word beside it: "1"
     with "year", "5" with "rems".
     """
-    whole = rf"(?<![\d.]){re.escape(number)}(?!\d|\.\d)"
+    if number.startswith("-"):
+        # A negative figure stands only beside its own sign on the page.
+        whole = rf"(?<![\d.])(?:-|\u2212|minus\s*){re.escape(number[1:])}(?!\d|\.\d)"
+    else:
+        # A positive one does not stand on a page's negative: a minus not
+        # after a digit is a sign there.
+        whole = rf"(?<![\d.])(?<!(?<!\d)-)(?<!\u2212){re.escape(number)}(?!\d|\.\d)"
     if len(number) >= 2:
         return re.search(whole, found) is not None
     return bool(word) and re.search(
@@ -359,7 +375,7 @@ def _checked_figures(results: object, sources: list[dict],
     every = [text for _, text in _handed_on(sources, beside_the_point=True)]
     if not every:
         return [], []  # nothing was read, and the cautions say that once
-    found = " ".join(text.replace(",", "") for _, text in
+    found = " ".join(_THOUSANDS.sub("", text) for _, text in
                      _handed_on(sources)).casefold()
     # A passage quote_answers judged beside the point backs nothing, and its
     # numbers are still on a page that was read.
@@ -368,6 +384,10 @@ def _checked_figures(results: object, sources: list[dict],
                     for token in numbers}
     disputed = {float(number) for d in differing for number in d["figures"]}
     backed: list[int] = []
+    # An ask with two results is backed only when both stand: one figure on
+    # a page confirmed the ask while the other was on none (final audit,
+    # 2026-12-02).
+    failed: set[int] = set()
     unconfirmed: dict[int, list[str]] = {}
     for result in results:
         if not isinstance(result, dict) or not isinstance(result.get("ask"), int):
@@ -376,13 +396,17 @@ def _checked_figures(results: object, sources: list[dict],
         if figures and all(_stands(n, w, found) for n, w in figures):
             if not disputed.intersection(float(n) for n, _ in figures):
                 backed.append(result["ask"])
+            else:
+                failed.add(result["ask"])
             continue
+        if figures:
+            failed.add(result["ask"])
         number = _single_figure(result.get("value"))
         if number is not None and number not in on_the_pages:
             unit = str(result.get("unit") or "").strip()
             unconfirmed.setdefault(result["ask"], []).append(
-                f"{number:g} {unit if len(unit) <= SHORT_UNIT_CHARS else ''}".strip())
-    backed = sorted(set(backed))
+                f"{number:.15g} {unit if len(unit) <= SHORT_UNIT_CHARS else ''}".strip())
+    backed = sorted(set(backed) - failed)
     return backed, [{"ask": ask, "figures": list(dict.fromkeys(figures))}
                     for ask, figures in sorted(unconfirmed.items())
                     if ask not in backed]
@@ -688,6 +712,10 @@ def _cautions(vote: dict | None, sources: list[dict],
             why = "it quoted no passage"
         elif all(q.get("status") == "unfetched" for q in quotes):
             why = "no page it named could be read"
+        elif all(q.get("status") == "other_part" for q in quotes):
+            # The words were on the page; the page was about another part
+            # (final audit, 2026-12-02: this said "not found on its page").
+            why = "every passage it found is on a page about another part than the request names"
         else:
             why = "none of its passages was found on its page"
         out.append(f"A lookup ran, but {why}, so nothing in this answer was "
@@ -764,7 +792,11 @@ def _gaps(verdicts: list[tuple[str, Any]], request: str) -> list[str]:
     results = results if isinstance(results, list) else []
     claims = [c for c in implement.get("not_stated") or [] if c is not None]
     blocked = [b for b in implement.get("blocked_on") or [] if b is not None]
-    stated_none = checks.asks_named(claims, anchored)
+    # When no ask anchored, the whole request is ask 1 (D51 (1)), and the gate
+    # accepts a "none stated" claim for it; the caution read only anchored asks
+    # and said nothing (final audit, 2026-12-02).
+    stated_none = checks.asks_named(
+        claims, anchored or [{"number": 1, "quote": request, "kind": ""}])
     out: list[str] = []
     if results:
         answered = checks.asks_named(results, anchored) | stated_none
@@ -790,11 +822,17 @@ def _gaps(verdicts: list[tuple[str, Any]], request: str) -> list[str]:
     searched = _largest_page_searched(verdicts)
     for number in sorted(stated_none):
         size = searched.get(number)
+        if size is None:
+            # No proof of absence was made for this ask: saying a search found
+            # none would be false (final audit, 2026-12-02).
+            out.append(f"The answer says ask {number} is not stated in the document, and no "
+                       f"search of the pages read backs that.")
+            continue
         out.append(f"The answer says ask {number} is not stated in the document. The only check "
                    f"behind that is a search of the pages read in full for the words a model "
                    f"listed as the ones such an answer would be printed with, and it found "
                    f"none."
-                   + (f" The largest page searched for it had {size:,} characters." if size else ""))
+                   + f" The largest page searched for it had {size:,} characters.")
     words = len(str(implement.get("summary") or "").split())
     if results and words < MIN_ANSWER_WORDS:
         out.append(f"The text of this answer is only {words} word{'' if words == 1 else 's'} "
