@@ -90,3 +90,20 @@ class TestAnExponentTooLongToReadIsNoFigure:
     def test_an_exponent_of_thousands_of_digits_is_skipped_not_raised(self):
         assert checks._figures("1e" + "9" * 4400) == []
         assert checks._figures("5 x 10^" + "9" * 4400) == []
+
+
+class TestAUnitOnBothSidesMustBeTheSameUnit:
+    """Owner's ruling, 2026-12-02 (final audit S5-1): 25 minutes was confirmed by a page's 25 hours."""
+
+    def test_minutes_are_not_confirmed_by_hours(self):
+        assert _backed([{"ask": 1, "value": 25, "unit": "minutes"}], "Charge for 25 hours.") == []
+
+    def test_minutes_are_confirmed_by_min(self):
+        assert _backed([{"ask": 1, "value": 25, "unit": "minutes"}], "Charge for 25 min.") == [1]
+
+    def test_a_page_with_no_unit_after_the_number_still_confirms(self):
+        assert _backed([{"ask": 1, "value": 25, "unit": "minutes"}], "The limit is 25.") == [1]
+
+    def test_one_matching_place_on_the_page_is_enough(self):
+        assert _backed([{"ask": 1, "value": 25, "unit": "minutes"}],
+                       "Rest 25 hours, then fly 25 minutes.") == [1]

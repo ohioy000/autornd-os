@@ -2,7 +2,7 @@
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-2776%20passing-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-2804%20passing-brightgreen.svg)](#testing)
 
 **A harness that lets low-cost models answer precise expert questions, shows what each answer rested on, and says honestly what it checked.**
 
@@ -331,7 +331,7 @@ With no decision tier, the risk rating and the request's own words decide. Every
 
 Settings, in `autornd/config.py`, each settable in `.env` in upper case:
 
-- `lookup_avoid_unreadable`, on. A site that refuses twice is named to later lookups, which are told to give a copy that can be read. The list of such sites is kept for the whole server process, so one caller's refused fetches shape what the next caller's lookup is told.
+- `lookup_avoid_unreadable`, on. A site that refuses twice is named to later lookups, which are told to give a copy that can be read. A listing lasts an hour and is shared across the server process, so one caller's refused fetches shape what the next caller's lookup is told within that hour. A 429 (slow down) does not count as a refusal.
 - `SEARCH_MAX_TOKENS` and `SEARCH_MAX_TOKENS_CONSEQUENTIAL` cap one search call. The second applies at high and critical risk.
 
 ## Profiles and the Knowledge Store

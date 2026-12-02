@@ -104,11 +104,17 @@ def _step(state, node_id: str):
 
 
 class TestAFailedSample:
-    """D53 §2 (5): a sample that raises is recorded, and the next one runs."""
+    """D53 §2 (5): a sample that raises is recorded, and the next one runs.
+    A spend stop is not a failed sample: it ends the run (owner's ruling,
+    2026-12-02, final audit S1-3); the test that recorded it as one was
+    corrected."""
 
-    @pytest.mark.parametrize("error", [ValueError("not a verdict"),
-                                       BudgetExceeded("run budget spent")],
-                             ids=["value_error", "budget_exceeded"])
+    async def test_a_spend_stop_in_a_sample_ends_the_run(self):
+        with pytest.raises(BudgetExceeded):
+            await _run(load(WORKFLOW), fail_on={2}, error=BudgetExceeded("run budget spent"))
+
+    @pytest.mark.parametrize("error", [ValueError("not a verdict")],
+                             ids=["value_error"])
     async def test_a_failed_sample_is_recorded_and_the_run_completes(
             self, error):
         spec = load(WORKFLOW)
@@ -252,8 +258,10 @@ class TestTheReviewProbe:
     """The probe of the review of #208, §2, as tests: each row reads the
     same status with the vote and without it."""
 
-    @pytest.mark.parametrize("row", ["value_error", "budget_exceeded",
-                                     "watchdog_cut"])
+    # The budget_exceeded row was taken out by the owner's ruling of
+    # 2026-12-02 (final audit S1-3): a spend stop ends the run with or
+    # without the vote.
+    @pytest.mark.parametrize("row", ["value_error", "watchdog_cut"])
     async def test_the_status_is_the_same_with_and_without_the_vote(
             self, row):
         spec = load(WORKFLOW)
@@ -303,6 +311,10 @@ class TestUnchangedElsewhere:
     async def test_a_node_that_is_not_advisory_still_raises(self):
         with pytest.raises(ValueError, match="boom"):
             await GraphExecutor(_spec(), _Runner(ValueError("boom"))).run("r")
+
+    async def test_a_spend_stop_in_an_advisory_node_ends_the_run(self):
+        with pytest.raises(BudgetExceeded):
+            await GraphExecutor(_spec(advisory=True), _Runner(BudgetExceeded("spent"))).run("r")
 
     async def test_an_advisory_node_that_raises_stores_its_skip(self):
         state = await GraphExecutor(

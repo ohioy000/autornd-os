@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from autornd.api.auth import _is_loopback
+from autornd.api.auth import _is_local_caller
 from autornd.config import settings
 from autornd.database import get_session
 from autornd.engine.workflow import (
@@ -304,8 +304,18 @@ def _figures(result: dict) -> list[tuple[str, str]]:
         value = f"{value:.15g}"
     text = _THOUSANDS.sub("", f"{value} {result.get('unit') or ''}")
     return list(dict.fromkeys(
-        (("-" if sign else "") + number, word[:4].casefold())
+        (("-" if sign else "") + number, word.casefold())
         for sign, number, word in _FIGURE.findall(text)))
+
+
+# The word after a number on the page, when it is one.
+_NEXT_WORD = re.compile(r"[\s-]*([a-z]{3,})")
+
+
+def _unit(word: str) -> str | None:
+    """The one spelling of a unit `checks` knows, or None for any other word."""
+    word = word.casefold()
+    return checks._UNIT_ALIASES.get(word) or checks._UNIT_ALIASES.get(word.rstrip("s"))
 
 
 def _stands(number: str, word: str, found: str) -> bool:
@@ -323,9 +333,19 @@ def _stands(number: str, word: str, found: str) -> bool:
         # after a digit is a sign there.
         whole = rf"(?<![\d.])(?<!(?<!\d)-)(?<!\u2212){re.escape(number)}(?!\d|\.\d)"
     if len(number) >= 2:
-        return re.search(whole, found) is not None
+        # A unit on both sides must be the same unit: 25 minutes was confirmed
+        # by a page's 25 hours (owner's ruling, 2026-12-02, final audit S5-1).
+        # A page that names no unit, or a word that is not a unit, stands as
+        # before.
+        mine = _unit(word)
+        for match in re.finditer(whole, found):
+            after = _NEXT_WORD.match(found, match.end())
+            theirs = _unit(after.group(1)) if after else None
+            if mine is None or theirs is None or theirs == mine:
+                return True
+        return False
     return bool(word) and re.search(
-        whole + rf"[\s-]{{0,3}}{re.escape(word)}", found) is not None
+        whole + rf"[\s-]{{0,3}}{re.escape(word[:4])}", found) is not None
 
 
 def _handed_on(sources: list[dict], beside_the_point: bool = False,
@@ -1202,7 +1222,9 @@ async def get_settings():
             continue
         val = getattr(settings, field_name)
         if field_name in SENSITIVE_FIELDS and val:
-            val = "****" + val[-4:] if len(val) > 4 else "****"
+            # No character of a secret is shown (owner's ruling, 2026-12-02,
+            # final audit S6-2): the last four had been, to any signed-in account.
+            val = "****"
         elif field_name == "database_url" and val:
             # A database address can carry a password; it was shown whole to
             # any signed-in account (final audit, 2026-12-02).
@@ -1252,7 +1274,7 @@ async def update_settings(body: SettingsUpdate, request: Request):
 
     # Ruling D45 (3): loopback only. A runtime change applies to every run in
     # flight, so it is not a remote caller's to make.
-    if not _is_loopback(request):
+    if not _is_local_caller(request):
         raise HTTPException(
             403, "Runtime settings are for loopback callers only; change "
                  "them in .env or from this machine.")
@@ -1368,7 +1390,7 @@ async def switch_profile(name: str, request: Request):
 
     # Ruling D45 (3): swapping the profile rewrites every specialist prompt
     # for every run in flight — loopback only, like the settings it shadows.
-    if not _is_loopback(request):
+    if not _is_local_caller(request):
         raise HTTPException(
             403, "Switching profiles is for loopback callers only; set "
                  "AUTORND_PROFILE in .env or use this machine.")

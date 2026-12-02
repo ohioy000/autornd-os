@@ -27,16 +27,16 @@ class TestGetSettings:
         monkeypatch.setattr(config.settings, "openrouter_api_key", "sk-or-v1-abcdef123456")
         resp = await api_client.get("/api/settings")
         data = resp.json()["data"]
-        assert data["openrouter_api_key"] == "****3456"
-        assert "abcdef" not in data["openrouter_api_key"]
+        # Was "****3456": no character is shown since the owner's ruling of
+        # 2026-12-02 (final audit S6-2).
+        assert data["openrouter_api_key"] == "****"
 
     async def test_redacts_jwt_secret(self, api_client, monkeypatch):
         from autornd import config
         monkeypatch.setattr(config.settings, "api_key", "myapikey1234")
         resp = await api_client.get("/api/settings", headers={"Authorization": "Bearer myapikey1234"})
         data = resp.json()["data"]
-        assert data["api_key"] == "****1234"
-        assert "myapikey" not in data["api_key"]
+        assert data["api_key"] == "****"
 
     async def test_includes_runtime_mutable_list(self, api_client):
         resp = await api_client.get("/api/settings")

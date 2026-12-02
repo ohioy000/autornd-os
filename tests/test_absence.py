@@ -427,3 +427,29 @@ class TestTheSourceNamesNoModelAndNoPrice:
         source = inspect.getsource(absence)
         for forbidden in ("tencent", "deepseek", "openai/", "anthropic/", "gpt-", "claude-"):
             assert forbidden not in source
+
+
+class TestAPartIsNamedWholeAndAFormulaIsNoPart:
+    """Owner's ruling, 2026-12-02 (final audit S4-2)."""
+
+    def test_a_chemical_formula_is_not_a_part_number(self):
+        from autornd.knowledge.absence import part_numbers
+        assert part_numbers("What strength of H2SO4 and Fe2O3 is used with the LM317?") == ["LM317"]
+
+    def test_a_part_that_only_looks_like_symbols_is_still_a_part(self):
+        from autornd.knowledge.absence import part_numbers
+        assert part_numbers("What is the gain of the BC547?") == ["BC547"]
+
+    def test_a_page_of_a_suffixed_part_does_not_name_the_part(self):
+        from autornd.knowledge.absence import other_part
+        assert other_part("What is the dropout of the LM317?", "The LM317T regulator drops 2 V.") == ["LM317"]
+        assert other_part("What is the yield of SS316?", "SS316L grade steel is rated...") == ["SS316"]
+
+    def test_a_page_that_names_the_part_with_spacing_still_names_it(self):
+        from autornd.knowledge.absence import other_part
+        assert other_part("Is the IRF540NPbF rated 100 V?", "The IRF540N PbF is rated 100 V.") == []
+        assert other_part("What is the dropout of the LM317?", "LM317, LM317T and others.") == []
+
+    def test_a_full_width_part_is_the_part(self):
+        from autornd.knowledge.absence import other_part
+        assert other_part("What is the dropout of the LM317?", "The \uff2c\uff2d\uff13\uff11\uff17 drops 2 V.") == []

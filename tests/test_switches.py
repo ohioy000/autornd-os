@@ -316,6 +316,13 @@ class TestTheSwitchboard:
             ("first", YES, YES), ("second", NO, NO)]
         assert made.drain() == records and made.drain() == []
 
+    async def test_a_spend_stop_is_raised_not_settled(self):
+        """Owner's ruling, 2026-12-02 (final audit S1-3)."""
+        made = Switchboard(_Decider(error=openrouter.BudgetExceeded("spent")),
+                           {"s": _switch(mode=LIVE, safe=YES)})
+        with pytest.raises(openrouter.BudgetExceeded):
+            await made.ask([("s", "x", "e")])
+
     @pytest.mark.parametrize("client", [
         _Decider(error=RuntimeError("route gone")),
         _Decider(lambda e: None),                    # a refusal: no probability

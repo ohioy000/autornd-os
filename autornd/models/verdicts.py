@@ -204,7 +204,11 @@ class PlanVerdict(BaseModel):
             return v
         if not isinstance(v, str):
             return v
-        m = re.search(r"-?\$?\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?)", v)
+        # The thousands form needs at least one comma group (owner's ruling,
+        # 2026-12-02, final audit S5-5): with none it matched the first three
+        # digits of '$1234.56' and recovered 123, a number the text does not
+        # carry.
+        m = re.search(r"-?\$?\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)", v)
         if not m:
             return v
         try:
@@ -278,6 +282,17 @@ class BlockedOnAsk(BaseModel):
             return {"why": value}
         if isinstance(value, int) and not isinstance(value, bool):
             return {"ask": value}
+        return value
+
+    @field_validator("ask", mode="before")
+    @classmethod
+    def _a_number_written_as_text_is_the_number(cls, value: Any) -> Any:
+        # Owner's ruling, 2026-12-02 (final audit S5-3): an ask of "1" was read
+        # as a quote by the gate, which found no such quote and let the block
+        # pass, while the delivery read it as ask 1. Digits alone are the
+        # ask's number; any other text is still a quote.
+        if isinstance(value, str) and value.strip().isdigit():
+            return int(value.strip())
         return value
 
     @field_validator("why", mode="before")
@@ -876,6 +891,14 @@ class ReviewFinding(BaseModel):
         if value is None:
             return ""
         return value if isinstance(value, str) else _coerce_str(value)
+
+    @field_validator("severity", mode="after")
+    @classmethod
+    def _one_spelling_of_severity(cls, value: str) -> str:
+        # Owner's ruling, 2026-12-02 (final audit S5-4): severity was compared
+        # to "critical" and "high" as written, so a reviewer's "Critical" or
+        # " HIGH" was read as no block at all.
+        return normalise_key(value)
 
     @field_validator("kind", mode="before")
     @classmethod

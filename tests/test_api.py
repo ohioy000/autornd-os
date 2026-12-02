@@ -564,7 +564,7 @@ def _remote_client():
     from autornd.main import app
 
     transport = ASGITransport(app=app, client=("203.0.113.5", 5000))
-    return AsyncClient(transport=transport, base_url="http://test")
+    return AsyncClient(transport=transport, base_url="http://localhost")
 
 
 def _unauthenticated(monkeypatch, allow_remote: bool = False):
@@ -607,6 +607,35 @@ class TestTheServerIsNotOpenByDefault:
             body = (await remote.get("/api/health")).json()
             assert body["allow_unauthenticated_remote"] is True
             assert body["authentication_configured"] is False
+
+
+class TestARebindingPageIsNotALoopbackCaller:
+    """Owner's ruling, 2026-12-02 (final audit S6-1). A hostile page rebinds its
+    own name to 127.0.0.1: the visitor's browser connects from loopback but
+    sends the page's name as Host. Trusting the socket alone let that page
+    start runs and change settings on a server with no key."""
+
+    async def test_a_loopback_peer_naming_another_host_is_refused(self, api_client, monkeypatch):
+        _unauthenticated(monkeypatch)
+        refused = await api_client.get("/api/workflows", headers={"host": "evil.example:8100"})
+        assert refused.status_code == 403
+        assert "API_KEY" in refused.json()["detail"]
+
+    async def test_a_rebinding_page_cannot_register_an_account(self, api_client, monkeypatch):
+        from autornd.config import settings
+
+        monkeypatch.setattr(settings, "jwt_secret", "a-secret-for-this-test-only")
+        body = {"username": "rebound", "email": "rebound@example.com",
+                "password": "correct-horse-battery-staple"}
+        refused = await api_client.post("/api/auth/register", json=body,
+                                        headers={"host": "evil.example"})
+        assert refused.status_code == 403
+
+    async def test_every_name_for_this_machine_is_served(self, api_client, monkeypatch):
+        _unauthenticated(monkeypatch)
+        for host in ("localhost", "localhost:8100", "127.0.0.1:8100", "[::1]:8100", "LOCALHOST"):
+            served = await api_client.get("/api/workflows", headers={"host": host})
+            assert served.status_code == 200, host
 
 
 class TestSettingsAreNotARemoteLever:
@@ -956,8 +985,8 @@ class TestTheRunCapAndTheDuplicate:
 
         same = ASGITransport(app, client=("203.0.113.5", 5000))
         other = ASGITransport(app, client=("203.0.113.6", 5000))
-        async with AsyncClient(transport=same, base_url="http://test") as a, \
-                AsyncClient(transport=other, base_url="http://test") as b:
+        async with AsyncClient(transport=same, base_url="http://localhost") as a, \
+                AsyncClient(transport=other, base_url="http://localhost") as b:
             first = asyncio.create_task(
                 a.post("/api/workflows", json={"request": REQUEST}))
             await asyncio.sleep(0.1)

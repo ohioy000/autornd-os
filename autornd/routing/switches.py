@@ -197,10 +197,10 @@ def _clip(evidence: Any) -> Any:
 class Switchboard:
     """Asks switches through one client and keeps every record.
 
-    `ask` never raises and never blocks a run on the decision tier: with no
-    tier configured it asks nothing and returns nothing, and a failed call
-    settles every question as unavailable, which a live switch routes to its
-    safe side.
+    `ask` never blocks a run on the decision tier: with no tier configured it
+    asks nothing and returns nothing, and a failed call settles every question
+    as unavailable, which a live switch routes to its safe side. A spend stop
+    is the one thing it raises (owner's ruling, 2026-12-02).
     """
 
     def __init__(self, client: Any, switches: dict[str, Switch] | None = None):
@@ -245,6 +245,12 @@ class Switchboard:
             answers, response = await self.client.decide(state, questions)
             self.responses.append(response)
         except Exception as exc:
+            # A spend stop ends the run as every other call's does (owner's
+            # ruling, 2026-12-02, final audit S1-3). Imported here: the
+            # client imports this module.
+            from autornd.routing.openrouter import BudgetExceeded
+            if isinstance(exc, BudgetExceeded):
+                raise
             # Never a run's failure: every question settles as unavailable.
             # A cancellation is a BaseException and passes through.
             logger.warning("decision switches unavailable: %s: %s",

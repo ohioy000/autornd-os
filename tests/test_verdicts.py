@@ -385,3 +385,24 @@ class TestReviewFindingTolerance:
         v = ReviewVerdict(ship=False, verdict="no", findings=[
             {"lens": "thermal", "severity": "high", "detail": "undersized"}])
         assert v.findings[0].lens == "thermal"
+
+
+class TestASeverityIsReadInAnySpelling:
+    """Owner's ruling, 2026-12-02 (final audit S5-4)."""
+
+    def test_critical_and_high_in_capitals_are_critical_and_high(self):
+        from autornd.models.verdicts import ReviewFinding
+        assert ReviewFinding.model_validate({"severity": "Critical", "detail": "d"}).severity == "critical"
+        assert ReviewFinding.model_validate({"severity": " HIGH ", "detail": "d"}).severity == "high"
+
+
+class TestACostIsReadWhole:
+    """Owner's ruling, 2026-12-02 (final audit S5-5): '$1234.56' was read as 123."""
+
+    def test_a_number_without_commas_is_read_whole(self):
+        assert PlanVerdict(ready=True, plan="p", success_criteria=["c"],
+                           cost_estimate="$1234.56 a month").cost_estimate == 1234.56
+
+    def test_a_number_with_commas_is_still_read_whole(self):
+        assert PlanVerdict(ready=True, plan="p", success_criteria=["c"],
+                           cost_estimate="about $12,345.50").cost_estimate == 12345.50

@@ -33,6 +33,7 @@ import asyncio
 import logging
 import math
 import re
+import time
 import unicodedata
 from urllib.parse import urlsplit
 from dataclasses import dataclass, field
@@ -84,20 +85,40 @@ def reset_refused_lookups() -> None:
 # listed: in the sweep of 2026-11-14 one challenge page from ecfr.gov, which
 # had been read all day, listed it, and the lookups told to avoid it then
 # got the rule's figure wrong in 3 of 8 answers.
+#
+# Owner's ruling, 2026-12-02 (final audit S3-6): "HTTP 429" is a site asking us
+# to slow down, not refusing us, so it is no longer counted; and a listing
+# lapses after UNREADABLE_SITE_SECONDS, where it had lasted the whole process
+# (a long-running server never read the site again). The hour is chosen, not
+# measured: long enough to cover one run's lookups, short enough that a site
+# that was down this morning is tried again this afternoon.
 _unreadable_sites: dict[str, str] = {}
+_listed_at: dict[str, float] = {}
 _refusals: dict[str, int] = {}
 _read_sites: set[str] = set()
-_REFUSALS = ("HTTP 401", "HTTP 403", "HTTP 429", "HTTP 451")
+_REFUSALS = ("HTTP 401", "HTTP 403", "HTTP 451")
 REFUSALS_TO_LIST = 2
+UNREADABLE_SITE_SECONDS = 3600.0
+
+
+def _current_unreadable() -> dict[str, str]:
+    """The listing, with every entry older than UNREADABLE_SITE_SECONDS taken off."""
+    now = time.monotonic()
+    for site in [s for s, at in _listed_at.items() if now - at >= UNREADABLE_SITE_SECONDS]:
+        _unreadable_sites.pop(site, None)
+        _listed_at.pop(site, None)
+        _refusals.pop(site, None)
+    return _unreadable_sites
 
 
 def unreadable_sites() -> dict[str, str]:
     """The sites listed as refusing to be read, with the last reason."""
-    return dict(_unreadable_sites)
+    return dict(_current_unreadable())
 
 
 def reset_unreadable_sites() -> None:
     _unreadable_sites.clear()
+    _listed_at.clear()
     _refusals.clear()
     _read_sites.clear()
 
@@ -114,10 +135,13 @@ def _note_fetch(url: str, source) -> None:
     if source.fetched:
         _read_sites.add(site)
         _unreadable_sites.pop(site, None)
+        _listed_at.pop(site, None)
     elif (site not in _read_sites
           and (source.reason in _REFUSALS or "challenge page" in source.reason)):
         _refusals[site] = _refusals.get(site, 0) + 1
         if _refusals[site] >= REFUSALS_TO_LIST:
+            if site not in _unreadable_sites:
+                _listed_at[site] = time.monotonic()
             _unreadable_sites[site] = source.reason
 
 
@@ -239,26 +263,28 @@ _SAME_CHARACTER = str.maketrans({
 _REFERENCE_MARK = re.compile(r"\[\d{1,3}\]")
 
 
-def _normalise(text: str) -> str:
+def _normalise(text: str, fold: bool = True) -> str:
     """Text as the quote check compares it: one form for each character,
-    one space for each run of whitespace, no case, and no reference marks."""
+    one space for each run of whitespace, no case, and no reference marks.
+    With `fold` off the case is kept, for the unit check of `_find`."""
     text = unicodedata.normalize("NFKC", text).translate(_SAME_CHARACTER)
     text = _REFERENCE_MARK.sub("", text)
-    return " ".join(text.split()).casefold()
+    text = " ".join(text.split())
+    return text.casefold() if fold else text
 
 
-def _passage(quote: str) -> str:
+def _passage(quote: str, fold: bool = True) -> str:
     # The closing mark of a sentence is where a model and a page most often
     # differ (a quote ended with a full stop the page follows with a comma),
     # and it changes no word, so it is not compared.
-    return _normalise(quote).strip(" \"'").rstrip(".,;:").rstrip(" \"'")
+    return _normalise(quote, fold).strip(" \"'").rstrip(".,;:").rstrip(" \"'")
 
 
 # A line of dashes between a table's heading and its rows: layout, not words.
 _TABLE_RULE = re.compile(r":?-+:?")
 
 
-def _table_rows(quote: str) -> list[str] | None:
+def _table_rows(quote: str, fold: bool = True) -> list[str] | None:
     """The rows of a quote written as a grid of cells, or None for prose.
 
     A search model quotes a table with a bar between the cells
@@ -275,7 +301,7 @@ def _table_rows(quote: str) -> list[str] | None:
     for line in lines:
         cells = [c.strip() for c in line.strip("|").split("|") if c.strip()]
         if cells and not all(_TABLE_RULE.fullmatch(c) for c in cells):
-            rows.append(_normalise(" ".join(cells)))
+            rows.append(_normalise(" ".join(cells), fold))
     return rows or None
 
 
@@ -291,18 +317,21 @@ _HEADING = re.compile(r"(?m)^\s*#{1,6}\s+")
 # and a list mark at the start of a line ("1. ", "- ").
 # And the carets of a superscript ("µg/m^3^"), which cost one question its
 # passage in 3 runs of 3 on the harder professional run of 2026-11-15.
-_SUBSCRIPT = re.compile(r"[~^]")
+# Only a pair is a mark (owner's ruling, 2026-12-02, final audit S4-5): a
+# lone caret is the page's own power ("10^3"), and dropping it found the
+# quote in a page's "103".
+_SUBSCRIPT = re.compile(r"([~^])([^\s~^]{1,6})\1")
 _ESCAPE = re.compile(r"\\(?=[^\w\s])")
 _LIST_MARK = re.compile(r"(?m)^\s*(?:[-\u2022]|\d{1,2}[.)])\s+")
 
 
 def _unmarked(quote: str) -> str:
     """A quote without the marks a search model adds and a page does not print."""
-    quote = _ESCAPE.sub("", _SUBSCRIPT.sub("", _EMPHASIS.sub("", quote)))
+    quote = _ESCAPE.sub("", _SUBSCRIPT.sub(r"\2", _EMPHASIS.sub("", quote)))
     return _LIST_MARK.sub("", _HEADING.sub("", quote))
 
 
-def _parts(quote: str) -> list[str]:
+def _parts(quote: str, fold: bool = True) -> list[str]:
     """The pieces of a quote that must each be on the page, in order.
 
     A grid of cells gives one piece per row. Prose is one piece, without
@@ -310,16 +339,63 @@ def _parts(quote: str) -> list[str]:
     not allowed: a quote with a row of dots in it is looked for with the
     dots (Ruling D56 (3)).
     """
-    rows = _table_rows(quote)
+    rows = _table_rows(quote, fold)
     if rows is not None:
         return rows
-    part = _passage(_unmarked(quote))
+    part = _passage(_unmarked(quote), fold)
     return [part] if part else []
 
 
 def _checked_chars(quote: str) -> int:
     """How many characters of this quote the check compares."""
     return sum(len(part) for part in _parts(quote))
+
+
+# A unit after a number is compared with its case (owner's ruling,
+# 2026-12-02, final audit S4-5): 1 mW is a milliwatt and 1 MW a megawatt, and
+# the quote of one was found on a page printing the other.
+_UNIT_WORD = re.compile(r"[^\W\d_]{1,3}")
+_HAS_DIGIT = re.compile(r"\d")
+_HAS_LETTER = re.compile(r"[^\W\d_]")
+
+
+def _units_agree(quote: str, page: str) -> bool:
+    """Do the units of a quote and the page's text at its place agree in case?
+
+    Both are the same once case is folded. A token of up to three letters
+    right after a number, or a token mixing digits and letters ("5mW"), must
+    be printed the same; every other word may differ in case.
+    """
+    mine, theirs = quote.split(), page.split()
+    if len(mine) != len(theirs):
+        return True
+    for i, (a, b) in enumerate(zip(mine, theirs)):
+        if a == b:
+            continue
+        after_number = i > 0 and mine[i - 1][-1:].isdigit()
+        if ((after_number and _UNIT_WORD.fullmatch(a.strip(".,;:()"))) or
+                (_HAS_DIGIT.search(a) and _HAS_LETTER.search(a))):
+            return False
+    return True
+
+
+def _find(folded: str, cased: str, part: str, part_cased: str, start: int) -> int:
+    """Where this piece ends on the page, looking from `start`, or -1.
+
+    Owner's ruling, 2026-12-02 (final audit S4-5): a piece is found only as
+    whole words ("0 V" is not in "30 V", "is 15" is not in "is 150"), and
+    with its units in their own case (`_units_agree`).
+    """
+    at = folded.find(part, start)
+    while at >= 0:
+        end = at + len(part)
+        left = not part[:1].isalnum() or at == 0 or not folded[at - 1].isalnum()
+        right = not part[-1:].isalnum() or end == len(folded) or not folded[end].isalnum()
+        if left and right and (len(folded) != len(cased) or len(part) != len(part_cased)
+                               or _units_agree(part_cased, cased[at:end])):
+            return end
+        at = folded.find(part, at + 1)
+    return -1
 
 
 def quote_found(quote: str, page: str) -> bool:
@@ -338,21 +414,22 @@ def quote_found(quote: str, page: str) -> bool:
     not.
     """
     text = _normalise(page)
+    cased = _normalise(page, fold=False)
     # As written first: a page may print a star of its own, and a plain-text
     # or Markdown page prints a table's bars as the quote does (final audit,
     # 2026-12-02: a page of "| Nitrate | 10 mg/L |" rows did not find its own
     # excerpt, because a grid was only read cell by cell).
     whole = _passage(quote)
-    if len(whole) >= MIN_QUOTE_CHARS and whole in text:
+    if len(whole) >= MIN_QUOTE_CHARS and _find(
+            text, cased, whole, _passage(quote, fold=False), 0) >= 0:
         return True
     if _checked_chars(quote) < MIN_QUOTE_CHARS:
         return False
     at = 0
-    for part in _parts(quote):
-        at = text.find(part, at)
+    for part, part_cased in zip(_parts(quote), _parts(quote, fold=False)):
+        at = _find(text, cased, part, part_cased, at)
         if at < 0:
             return False
-        at += len(part)
     return True
 
 
@@ -762,7 +839,7 @@ async def _read_documents(near: dict[str, str], terms: set[str],
     """
     urls = [u for u in near
             if not (settings.lookup_avoid_unreadable
-                     and _site(u) in _unreadable_sites)][:MAX_DOCUMENTS]
+                     and _site(u) in _current_unreadable())][:MAX_DOCUMENTS]
     pages = await asyncio.gather(*(fetch_source(u) for u in urls))
     quotes: list[Quote] = []
     documents: list[dict] = []
@@ -883,9 +960,9 @@ def _recall(question: str) -> Finding | None:
 
 
 def _avoid_clause() -> str:
-    if not settings.lookup_avoid_unreadable or not _unreadable_sites:
+    if not settings.lookup_avoid_unreadable or not _current_unreadable():
         return ""
-    return DOCUMENTS_AVOID_PROMPT.format(sites=", ".join(sorted(_unreadable_sites)))
+    return DOCUMENTS_AVOID_PROMPT.format(sites=", ".join(sorted(_current_unreadable())))
 
 
 # The most of one quoted passage a source record carries.

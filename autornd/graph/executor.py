@@ -739,7 +739,7 @@ class GraphExecutor:
         """Run an advisory node's work (ARCH-20261021-124). Always True.
 
         The same watchdog as `_watched`, with one difference: whatever
-        happens inside the node, the run goes on. When the work raises, or
+        happens inside the node but a spend stop, the run goes on. When the work raises, or
         the watchdog cuts it, the node's skip output is stored under its id,
         so the nodes that read it read a skip, never a pass. Nothing tests
         the reason's words; the skip is the typed field `skipped`.
@@ -752,6 +752,12 @@ class GraphExecutor:
                 async with asyncio.timeout(max(granted, 0.0)) as guard:
                     await work(node, state)
         except Exception as exc:
+            # A spend stop is the run's terminal, advisory or not (owner's
+            # ruling, 2026-12-02, final audit S1-3): stored as this node's
+            # skip, it let the run finish "completed" above its ceiling.
+            from autornd.routing.openrouter import BudgetExceeded
+            if isinstance(exc, BudgetExceeded):
+                raise
             if (isinstance(exc, TimeoutError) and granted is not None
                     and guard.expired()):
                 record.cancelled = True
@@ -1270,6 +1276,20 @@ class GraphExecutor:
                 if not await self._execute(member, state):
                     state.iteration = 0
                     return False
+                # A gate in the body that routed has handed the run to its
+                # sub-graph, which has run to its end. The loop ends there, as
+                # it does after `on_exhausted` (owner's ruling, 2026-12-02,
+                # final audit S2-3): it had gone on to the rest of its body and
+                # judged the recovered work a second time, and could iterate
+                # into the sub-graph again.
+                if member.kind is NodeKind.GATE and isinstance(
+                        state.outputs.get(member.id), dict) and state.outputs[
+                        member.id].get("routed_to"):
+                    state.iteration = 0
+                    state.outputs[node.id] = {
+                        "converged": False, "iterations": attempt,
+                        "routed_to": state.outputs[member.id]["routed_to"]}
+                    return True
             if self._test(node.until or "", state, node.id):
                 state.iteration = 0
                 state.outputs[node.id] = {"converged": True, "iterations": attempt}
