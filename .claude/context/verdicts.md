@@ -16,7 +16,7 @@ verdict's own contract derives from another is normalized loudly and counted,
 never demanded.
 
 `green` on `ImplementVerdict` and `ValidateVerdict` is `Optional[bool] = None`,
-resolved after construction (`verdicts.py:257,423`):
+resolved after construction (`verdicts.py`, `_resolve_green`):
 
 | input | result |
 |---|---|
@@ -37,11 +37,11 @@ without the field. The wiring worked; the model did not comply.
 is rejected.** `evidence` on `ValidateVerdict` accepts a `{criterion: finding}`
 object and folds it to `"key: value"` lines, **natural-sorted** so `criterion_2`
 precedes `criterion_10` and a retry cannot change the answer
-(`verdicts.py:346,358,388`). Non-text keys or values, or a part-string list, are
+(`verdicts.py`, `_fold_evidence` and `_natural_key`). Non-text keys or values, or a part-string list, are
 refused **with the accepted shapes named**.
 
-`ReviewFinding` is the older instance: a bare string becomes a `detail`, and eight
-aliases are accepted for that field (`verdicts.py:430,444`), after a reviewer
+`ReviewFinding` is the older instance: a bare string becomes a `detail`, and nine
+aliases are accepted for that field (`verdicts.py`, `ReviewFinding`), after a reviewer
 writing `issue` lost three entire reviews at the last phase with the findings in hand.
 
 **Exhibits precede leniency.** No field is made tolerant on speculation — point at
@@ -62,16 +62,16 @@ fetched, and only as wide as the words listed for it.
 ## Every normalization is counted
 
 `_normalisations` / `normalisations()` / `normalisations_by_kind()` /
-`reset_normalisations()` (`verdicts.py:298-318`). A fix that hides its own trigger
+`reset_normalisations()` (`verdicts.py`, beside `count_normalisation`). A fix that hides its own trigger
 stops anyone noticing when it is no longer needed. If you add a coercion, count it
 and surface it in `normalised_by_kind`.
 
 ## Open vocabularies
 
-`Domain` and `SpecialistRole` (`verdicts.py:56,72`) are **default vocabularies,
+`Domain` and `SpecialistRole` (`verdicts.py`) are **default vocabularies,
 not limits**. Both subclass `str`, so legacy comparisons keep working, and
 everything downstream keys on the normalised string from `normalise_key()` /
-`domain_key()` / `role_key()` (`verdicts.py:24,34,44`).
+`domain_key()` / `role_key()` (`verdicts.py`).
 
 This is a measurement, not a preference. With `Domain` enforced as a closed enum,
 **nine of twelve subjects had no fitting value and eight came back "hardware"** —

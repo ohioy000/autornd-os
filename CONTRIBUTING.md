@@ -19,7 +19,7 @@ cp .env.example .env
 ```
 
 Use the interpreter path explicitly — `pytest` is not necessarily on your PATH.
-The suite is around nine seconds and costs nothing, which is deliberate rather
+The suite is about three and a half minutes and costs nothing, which is deliberate rather
 than incidental: the shape of a workflow, its gates and loops, the deterministic
 checks, the condition language and the eval scoring are all decidable without a
 provider. Run it before you start and again before you push.

@@ -6,9 +6,9 @@ first for the rules. They stay as they are.
 
 ## Read this first: the state on 2026-12-01
 
-- **Accuracy:** about 93 to 95 percent of answers right per answer made, on expert questions whose answers are in public documents
-  (hold-out 1 asked again, 2026-11-24; hold-out 2, 2026-11-22, 169 of 174; 40 of hold-out 2 asked again after the last changes,
-  2026-11-28, 39 of 40, the same as before). Gains came from reading the right page, not from added machinery. A frontier model asked
+- **Accuracy:** about 93 to 97 percent of answers right per answer made, on expert questions whose answers are in public documents:
+  97 on hold-out 2 (2026-11-22, 169 of 174, nothing tuned against it), 93 to 95 on hold-out 1 (2026-11-17 and 2026-11-24, the set the
+  fixes were made against); 40 of hold-out 2 asked again after the last changes, 2026-11-28, 39 of 40, the same as before. Gains came from reading the right page, not from added machinery. A frontier model asked
   directly does better on new questions at about nine times the cost.
 - **Fixed since 0.2.0, each at its root:** page frames built by script and DSpace frames read as empty pages (X3); a fetch that hung
   on an IPv6 address first (X38); a proof of absence on another edition (X35); a passage from a page about another part (X41, X42);

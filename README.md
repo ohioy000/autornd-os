@@ -2,7 +2,7 @@
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-2723%20passing-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-2776%20passing-brightgreen.svg)](#testing)
 
 **A harness that lets low-cost models answer precise expert questions, shows what each answer rested on, and says honestly what it checked.**
 
@@ -404,7 +404,7 @@ Triage assigns specialists for each run. In the default workflow one lead writes
 | GET | `/` | the dashboard |
 | POST | `/api/workflows/sync` | submit and wait for the full record |
 | POST | `/api/workflows` | submit, returns 202 and the id |
-| GET | `/api/workflows` | list runs, the caller's own (`limit`, `offset`) |
+| GET | `/api/workflows` | list runs: a signed-in account's own; an API-key or loopback caller sees every run (`limit` 1 to 200, `offset`) |
 | GET | `/api/workflows/offered` | the workflows a request may name |
 | GET | `/api/workflows/{id}` | one run's full record |
 | GET | `/api/workflows/{id}/doublecheck/estimate` | projected cost of a Double Check. Needs the premium tier |
@@ -445,7 +445,7 @@ pip install -e ".[dev]"
 .venv/bin/python3 -m pytest tests/ -q
 ```
 
-The suite takes about 90 seconds to 3 minutes. It makes no network call and spends nothing: its settings are forced to placeholders, it does not read your `.env`, and a guard counts every non-loopback connection and reports the count at the end of the run. CI runs it on Python 3.11, 3.12 and 3.13, with an editable-install check and a Docker build.
+The suite takes about three and a half minutes on one machine (measured 2026-12-01: 2,721 passed and 2 skipped by design in 212 s). It makes no network call and spends nothing: its settings are forced to placeholders, it does not read your `.env`, and a guard counts every non-loopback connection and reports the count at the end of the run. CI runs it on Python 3.11, 3.12 and 3.13, with an editable-install check and a Docker build.
 
 ## Limitations
 

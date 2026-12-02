@@ -6,13 +6,13 @@ Load when touching `graph/`, `engine/`, node scheduling, loops or gates.
 
 ```
 POST /api/workflows            autornd/api/routes.py
-  → WorkflowEngine.execute()   autornd/engine/workflow.py:1  (DB row, status column,
+  → WorkflowEngine.execute()   autornd/engine/workflow.py `WorkflowEngine` (DB row, status column,
                                  PhaseResult rows)
   → GraphExecutor(spec, runner, settings_lookup).run(request)
-                               autornd/graph/executor.py:124,351
-      loads workflows/<name>.yaml      autornd/graph/spec.py:128
-      evaluates when / condition / until  autornd/graph/conditions.py:82
-  → PhaseRunner, dispatched by name   autornd/graph/adapter.py:168
+                               autornd/graph/executor.py `GraphExecutor`, `.run`
+      loads workflows/<name>.yaml      autornd/graph/spec.py `load`
+      evaluates when / condition / until  autornd/graph/conditions.py `evaluate`
+  → PhaseRunner, dispatched by name   autornd/graph/adapter.py `PhaseRunner`
       kind: ai     → engine/phases.py → specialists/registry.py → routing/openrouter.py
       kind: check  → graph/checks.py   (FREE — no model call)
       kind: gate   → boolean over prior node outputs; may end the run or route
@@ -28,13 +28,13 @@ pins it.
 | kind | behaviour |
 |---|---|
 | `ai` | one or more model calls via `PhaseRunner._phase_<prompt>` |
-| `check` | a free deterministic function from `checks.registry` (`graph/checks.py:43`) |
+| `check` | a free deterministic function from `checks.registry` (`graph/checks.py`, `registry`) |
 | `gate` | boolean over prior outputs; `on_fail` names **either** a terminal status **or a node to route to** |
 
-Node fields (`autornd/graph/spec.py:76`): `id, kind, depends_on, when, tier,
+Node fields (`autornd/graph/spec.py`, `Node`): `id, kind, depends_on, when, tier,
 tier_when, specialist, prompt, schema, max_tokens, check, args, condition,
 on_fail, on_fail_reason, body, until, max_iterations, on_exhausted,
-on_exhausted_status`.
+on_exhausted_status, advisory`.
 
 ## Loops, and the mistake they cause
 
@@ -43,7 +43,7 @@ A node with `body` is a loop over that sub-sequence until `until` holds or
 run time. **Every loop must declare a bound at load time** — review and implement
 can disagree forever, and the graph is not allowed to express that.
 
-**A loop OWNS the nodes in its `body`** (`autornd/graph/spec.py:22,154,202`).
+**A loop OWNS the nodes in its `body`** (`autornd/graph/spec.py`: its docstring and `WorkflowSpec.execution_order`).
 Ownership takes them off the top-level schedule: they run because the loop runs
 them, never because their dependencies were satisfied. The same is true of a
 loop's `on_exhausted` target and of a gate's `on_fail` target when it names a node.
@@ -64,7 +64,7 @@ a recovery sub-graph the same way.
 
 ## All judges agree, not just the validator
 
-`judges_agree` (`autornd/graph/checks.py:139`) folds every judge a loop body
+`judges_agree` (`autornd/graph/checks.py`) folds every judge a loop body
 produced — `implement.green`, `validate.green`, `coverage.passed`,
 `consistency.passed` — into one boolean, and the build loop exits on the fold.
 The old exit let a run stop satisfied while the domain reviewer had already
@@ -75,7 +75,7 @@ The fold records **which judge dissented**, per iteration.
 
 `autornd/graph/conditions.py` accepts exactly: `<dotted.path> <op> <literal>`,
 `<path>` (truthiness), `not <path>`. Ops: `== != < <= > >= in`. **A missing path
-raises** (`conditions.py:56`) — a typo'd `when` that silently skipped a node would
+raises** (`conditions.py`, `resolve_path`) — a typo'd `when` that silently skipped a node would
 be worse than a loud failure. A test asserts `__import__('os').system(...)` is
 rejected.
 
@@ -90,7 +90,7 @@ triage assigned, in parallel), `builders` (assigned minus whoever validates),
 
 Specialists have no filesystem, shell or repository, and every prompt says so
 explicitly via `SPECIALIST_OUTPUT_CONTRACT`
-(`autornd/specialists/registry.py:101,136`). Both halves are needed: producing
+(`autornd/specialists/registry.py`). Both halves are needed: producing
 phases are told their response *is* the deliverable, and assessing phases are told
 "it has not been run" is not a defect. Without both, a capable model correctly
 reports it cannot reach your filesystem and the validator correctly rejects an

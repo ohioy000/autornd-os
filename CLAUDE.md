@@ -108,7 +108,7 @@ The architect (advisor) thinks; the coder (executor) works. The task-file format
 ## Build & validation
 
 ```bash
-.venv/bin/python3 -m pytest tests/ -q                # full suite, ~90 s, no network, no spend
+.venv/bin/python3 -m pytest tests/ -q                # full suite, ~3.5 min, no network, no spend
 .venv/bin/python3 -m pytest tests/test_graph.py -q   # one file
 pip install -e ".[dev]"                              # pyproject.toml is the only dependency manifest
 uvicorn autornd.main:app --port 8100                 # run the API

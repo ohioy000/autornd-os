@@ -74,10 +74,9 @@ no blocking gap marked       → 0 lookups, $0
 otherwise                    → 1 bundled request carrying every gap
   medium                     → SEARCH_MAX_TOKENS (1500)
   high / critical            → SEARCH_MAX_TOKENS_CONSEQUENTIAL
-  a quoted passage not found → 1 more request, those questions only (D56)
 store already answers a gap  → free (recall before search, cosine distance ≤ 0.175)
 MAX_LOOKUPS = 1, MAX_ROUNDS = 2
-page fetches                 → no provider call; ≤ 8 pages a lookup, together, 10 s
+page fetches                 → no provider call; ≤ 6 pages a lookup (MAX_DOCUMENTS), each ≤ 60 s and 37.5 MB (FETCH_TIMEOUT_SECONDS, FETCH_MAX_BYTES)
 ```
 
 Measured effect: **$0.0999 → $0.0562 per workflow (−44%)** across 36 sectors.
