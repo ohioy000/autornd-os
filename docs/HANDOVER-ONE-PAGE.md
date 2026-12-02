@@ -16,8 +16,10 @@ first for the rules. They stay as they are.
 - **1.0 waits for the owner:** a person, not an agent, starting from the README (`docs/first-try-note.md`; the steps up to the key
   were followed in a fresh clone on 2026-12-01: they work, and the two mismatches found were fixed in #352); the word on the held bar 2 (`docs/reviews/2026-12-01-bar-2-evidence.md`);
   and approval of the wording in `docs/release-notes-1.0-draft.md`.
-- **Owner-side and optional:** `OPENROUTER_PROVIDER_FALLBACKS` is off, so a failing provider on the pinned answer seat has nowhere
-  to go; `CLAUDE.md` rule 12 says there is no migration tool, and the database now has numbered migrations.
+- **Owner-side, settled 2026-12-02:** the provider order in `.env` names only US providers, two or three a seat where the catalogue
+  has them, so a failing provider has somewhere to go while fallbacks stay off (preflight 54 ok, 0 failing); one seat with one US
+  provider and the reader with none are listed in `docs/reviews/2026-12-02-us-providers.md`. `CLAUDE.md` rule 12 now describes the
+  numbered migrations.
 - **Next measurement, when there is credit (about '$2'):** a fresh hold-out 3, preregistered, one draw a question.
 
 Everything below is the hand-over as written on 2026-11-17, kept as history.
@@ -57,8 +59,8 @@ Everything below is the hand-over as written on 2026-11-17, kept as history.
    lift the held bar. The container run, the migrations and the retry are done. The frontier
    comparison of 2026-11-18 (item 10) bears on how 1.0 is described, since the harness is less
    accurate than a frontier model on new questions.
-   Also the owner's: `CLAUDE.md` rule 12 says there is no migration tool, and the database now
-   has numbered migrations.
+   Also the owner's: `CLAUDE.md` rule 12 said there is no migration tool; it was updated on
+   2026-12-02 to describe the numbered migrations.
 2. **A second human reading** of the acceptance answers was offered and declined on 2026-11-17; the release went out on the two-reader reading. Verdicts are in
    `docs/traces/20261117T-acceptance-reading-*`. The hold-out answers were read the same way.
 3. **Why the answer-step prompt trips a content filter on one frontier model.** Not looked for.
