@@ -478,3 +478,27 @@ class TestRunAsksDispatchesWithoutMaxTokens:
         assert verdict.asks[0].quote == "the retry backoff"
         assert len(dispatched) == 1
         assert "max_tokens" not in dispatched[0]
+
+
+class TestRunAsksTurnsReasoningOff:
+    """p3-t1 through p3-t3 (runs 14-16, 2026-12-03): the triage tier's
+    reasoning model spent its whole token budget thinking on a long request
+    and wrote nothing, on two providers. Only {"enabled": False} stops it."""
+
+    async def test_the_asks_dispatch_turns_reasoning_off(self):
+        client = OpenRouterClient(api_key="test")
+        dispatched: list[dict[str, Any]] = []
+
+        async def chat_json(function, system_prompt, user_message,
+                            **kw):
+            dispatched.append(kw)
+            data = {"asks": []}
+            client._account(function, 0.001)
+            return data, make_mock_response(data, "mock-triage")
+
+        client.chat_json = AsyncMock(side_effect=chat_json)
+        seal_double(client)
+        client.close = AsyncMock()
+
+        await phases.run_asks(client, "Set the retry backoff to 60 seconds.")
+        assert dispatched[0]["reasoning"] == {"enabled": False}

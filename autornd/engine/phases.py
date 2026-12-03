@@ -349,6 +349,14 @@ Request:
         system_prompt=f"You are {f['request_analyst']}. Respond with JSON only.",
         user_message=prompt,
         schema=AsksVerdict,
+        # p3-t1 through p3-t3 (runs 14-16, 2026-12-03) all failed here on a long,
+        # dense request: the triage tier's reasoning model spent its whole
+        # 16,384-token budget thinking and wrote nothing, on two different
+        # providers. The same model did the same thing to the authoring script's
+        # plan stage (2026-11-21); only {"enabled": False} stops it, since it
+        # ignores the lower reasoning levels. Turned off for this call alone —
+        # the triage phase itself (run_triage) has not shown the failure.
+        reasoning={"enabled": False},
     )
     verdict = AsksVerdict(**data)
     return verdict, response
