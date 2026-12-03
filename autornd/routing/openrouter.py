@@ -977,6 +977,13 @@ class OpenRouterClient:
         engineering = tier_model("engineering", settings.model_engineering)
         if function == "independent":
             return self.independent_model() or engineering
+        if function == "premium":
+            # A role on the premium tier (the Applied Mathematician, owner's
+            # ruling of 2026-12-03) runs on the architecture model where no
+            # premium model is set, as the independent pass does: the next
+            # strongest seat, never silently the engineering one.
+            return (tier_model("premium", settings.model_premium)
+                    or tier_model("architecture", settings.model_architecture) or engineering)
         pin = active_pin(function)
         if pin:
             return pin.model

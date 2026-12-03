@@ -93,6 +93,12 @@ def _old_independent(client) -> str | None:
 def _old_get_model(client, function: str) -> str:
     if function == "independent":
         return _old_independent(client) or settings.model_engineering
+    if function == "premium":
+        # Owner's ruling, 2026-12-03: an unset premium tier serves a premium role on
+        # the architecture model, no longer silently on the engineering one. The
+        # reference was corrected with the rule, not appeased.
+        return (settings.model_premium or settings.model_architecture
+                or settings.model_engineering)
     return client.FUNCTION_MODELS.get(function, settings.model_engineering)
 
 

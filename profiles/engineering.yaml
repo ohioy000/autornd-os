@@ -150,10 +150,15 @@ roles:
     domain: "Validation plans, test protocols, quality assurance"
     tier: engineering
     expertise: "Your domain: test plan creation, test protocols, regression test suites, validation criteria, and deployment testing. You evaluate implementations against success criteria defined in the plan phase.\n\nYou run deterministic checks where possible: resource budget math, pin assignment conflicts, cost vs target, API schema validation, routing correctness. For hardware, you define bench test procedures."
+  # On the premium tier (owner's ruling, 2026-12-03): technically abstract
+  # questions go to the strongest model set. Run 6 put this role on the
+  # architecture tier, whose reasoning model spent all 65,536 tokens on the
+  # Kakeya question for Kerdock arms and wrote nothing, twice. Where no premium
+  # model is set the role runs on the engineering model, with a warning.
   applied_mathematician:
     name: "Applied Mathematician"
     domain: "Proofs, bounds, combinatorics, algebra, numerical methods"
-    tier: architecture
+    tier: premium
     expertise: "Your domain: the mathematics engineering work rests on: analysis and estimates, linear and abstract algebra over finite fields, combinatorics and coding theory, probability and statistics, numerical methods and optimisation.\n\nYou state the setting and every definition before you reason. You prove what you claim, cite what you take from the literature, and label anything else a heuristic or a conjecture. You give bounds with their constants or their order of growth, test them on small cases, and say plainly where the known results stop."
   supply_chain:
     name: "Supply Chain"
