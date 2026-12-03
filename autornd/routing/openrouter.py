@@ -396,6 +396,35 @@ class SpendGuardRefused(BudgetExceeded):
             f"${worst_case:.4f}, and ${remaining:.4f} remained")
 
 
+class PremiumLimitNeeded(BudgetExceeded):
+    """A premium call was about to be made and the caller set no premium limit.
+
+    Owner's ruling, 2026-12-03: the premium model costs several times the other
+    seats, and an abstract question can use a long reply, so the harness asks the
+    caller for a limit before any premium spend and raises the premium reply's
+    room to what that limit buys. A spend stop, so it travels as one: nothing
+    swallows it, and the run ends blocked with this sentence. `rate` is the
+    model's published price per output token, 0.0 when the catalogue has none."""
+
+    def __init__(self, model: str, rate: float) -> None:
+        self.model, self.rate = model, rate
+        example = (f" At its published rate a reply of {PREMIUM_EXAMPLE_TOKENS:,} tokens "
+                   f"costs about ${rate * PREMIUM_EXAMPLE_TOKENS:.2f}." if rate else "")
+        super().__init__(
+            f"This request goes to the premium model ({model}), which needs a spend "
+            f"limit before it is used.{example} Submit it again with "
+            f"premium_limit_usd set to the most you will spend on it.")
+
+
+# The reply length the premium limit's sentence prices, so a caller can size the
+# limit: the length run 6's reasoning model used up without an answer.
+PREMIUM_EXAMPLE_TOKENS = 65_536
+# The longest premium reply the limit can buy, whatever its size. Chosen, not
+# measured: four times the reply run 6 needed and more, under every serving's
+# advertised ceiling for the premium model of 2026-12-03 (943,718).
+PREMIUM_MAX_REPLY_TOKENS = 262_144
+
+
 class MissingProviderKey(RuntimeError):
     """A provider call was about to be made with no key configured."""
 
@@ -547,6 +576,9 @@ class OpenRouterClient:
         self.provider_failures: list[dict[str, Any]] = []
         self.call_ceiling: int | None = None
         self.spend_ceiling: float | None = None
+        # The caller's premium limit in USD (owner's ruling, 2026-12-03), None
+        # until one is given: a premium call is then refused before any spend.
+        self.premium_limit: float | None = None
         # F3: calls the pre-call guard could not bound, because the model's
         # rate was not in the loaded catalogue. They were made, and are
         # bounded only by the after-the-call check (convention 28).
@@ -969,6 +1001,27 @@ class OpenRouterClient:
             )
         return self._client
 
+    def premium_reply_tokens(self, model: str, asked: int) -> int:
+        """The room a premium reply gets: what half the caller's premium limit buys.
+
+        Owner's ruling, 2026-12-03. No limit: the call is refused before any
+        spend (PremiumLimitNeeded). Half, so a reply that comes back empty can
+        be written once more inside the limit. Never below what the node asked
+        for, never above PREMIUM_MAX_REPLY_TOKENS; a model with no published
+        rate keeps what it asked for.
+        """
+        rate = self._estimate_cost(model, 0, 1)
+        if self.premium_limit is None:
+            raise PremiumLimitNeeded(model, rate)
+        if rate <= 0:
+            return asked
+        bought = int((self.premium_limit / 2) / rate)
+        return max(asked, min(bought, PREMIUM_MAX_REPLY_TOKENS))
+
+    def needs_premium_limit(self) -> bool:
+        """Would a premium call be refused for want of a limit?"""
+        return bool(tier_model("premium", settings.model_premium)) and self.premium_limit is None
+
     def get_model(self, function: str) -> str:
         # The active profile's own pin for the tier is read first (PROFILE_MODELS,
         # autornd/routing/pins.py), and a tier nothing sets falls back to the
@@ -1137,6 +1190,8 @@ class OpenRouterClient:
         # default decides; set (arm B's final call sends "none"), it
         # declares the tools while forbidding their use.
         model = model or self.get_model(function)
+        if function == "premium" and tier_model("premium", settings.model_premium):
+            max_tokens = self.premium_reply_tokens(model, max_tokens)
         prompt_bytes = _prompt_bytes(system_prompt, user_message)
         # The client first, before anything is reserved, as decide() and the ranker do. Found
         # 2026-12-01 on a cold start from the README with no key: the client was asked for

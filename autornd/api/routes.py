@@ -99,14 +99,19 @@ def _admit_run(request: Request, request_text: str, workflow: str) -> tuple:
     return caller
 
 
-def _bound_client() -> OpenRouterClient:
+def _bound_client(premium_limit: float | None = None) -> OpenRouterClient:
     """A client for an API run, carrying the run's spend ceiling.
 
     Every client the API creates — both submit paths and doublecheck — is
     bounded (Ruling D45 (2)), so no call on this endpoint spends past the
-    run's ceiling."""
+    run's ceiling. A caller's premium limit (owner's ruling, 2026-12-03) is
+    added to that ceiling: it is money the caller set aside for the premium
+    model, on top of what the rest of the run may spend."""
     client = OpenRouterClient()
     client.spend_ceiling = settings.run_spend_ceiling_usd
+    if premium_limit is not None:
+        client.premium_limit = premium_limit
+        client.spend_ceiling = (client.spend_ceiling or 0.0) + premium_limit
     return client
 
 
@@ -198,6 +203,10 @@ async def get_me(request: Request):
 
 class WorkflowRequest(BaseModel):
     request: str
+    # Owner's ruling, 2026-12-03: the most the caller will spend on the
+    # premium model in this run, in USD. Unset, a run that triage sends to a
+    # premium role stops after triage and asks for it.
+    premium_limit_usd: float | None = Field(default=None, gt=0, le=100)
     # Ruling D55 (1): the name of an offered workflow, as GET
     # /api/workflows/offered lists them. Unset runs the configured default.
     workflow: str | None = None
@@ -279,6 +288,10 @@ class WorkflowDetail(WorkflowSummary):
     # 2026-11-15): the asks whose figures stand in a passage found on its
     # page. For people; nothing routes on it.
     confirmations: list[str] = Field(default_factory=list)
+    # Owner's ruling, 2026-12-03: set when the run stopped to ask for a premium
+    # limit — the premium model, its price per output token, and what a long
+    # reply costs at it. Submit again with premium_limit_usd. Null otherwise.
+    premium_limit_needed: dict | None = None
 
 
 # A number as an answer states it, its sign, and the word that follows it,
@@ -898,7 +911,7 @@ async def submit_workflow(
         await session.commit()
 
         background.add_task(_run_workflow_bg, workflow.id, caller,
-                            body.request, name, path)
+                            body.request, name, path, body.premium_limit_usd)
     except BaseException:
         _run_gate.release(caller, body.request, name)
         raise
@@ -910,7 +923,8 @@ async def submit_workflow(
 
 
 async def _run_workflow_bg(workflow_id: int, caller: tuple, request_text: str,
-                           name: str, path: str | None):
+                           name: str, path: str | None,
+                           premium_limit: float | None = None):
     from autornd.database import async_session
 
     try:
@@ -919,7 +933,7 @@ async def _run_workflow_bg(workflow_id: int, caller: tuple, request_text: str,
             result = await session.execute(stmt)
             workflow = result.scalar_one()
 
-            client = _bound_client()
+            client = _bound_client(premium_limit)
             engine = WorkflowEngine(client, session)
             try:
                 # The row the caller was handed is the row the run writes —
@@ -954,7 +968,7 @@ async def submit_workflow_sync(
         _run_gate.release(caller, body.request, name)
         raise
 
-    client = _bound_client()
+    client = _bound_client(body.premium_limit_usd)
     engine = WorkflowEngine(client, session)
     try:
         workflow = await engine.execute(body.request, workflow=workflow,
@@ -1079,6 +1093,8 @@ def _detail(w: Workflow) -> WorkflowDetail:
                            calculation=_judged_a_calculation(verdicts))
         + (_gaps(verdicts, w.request) if answer is not None else []),
         confirmations=_confirmations(backed, answer is not None),
+        premium_limit_needed=next((v for phase, v in verdicts
+                                   if phase == "premium_limit"), None),
         id=w.id,
         request=w.request,
         status=w.status.value,
