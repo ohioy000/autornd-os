@@ -164,3 +164,25 @@ class TestTheCallerIsToldWhatToSet:
         assert asked["rate_per_output_token"] == RATES[1]
         assert asked["example_reply_cost"] == round(RATES[1] * 65_536, 4)
         assert "premium_limit_usd" in (detail.get("error") or "")
+
+
+class TestAPremiumCallTakesItsModelsServing:
+    """A profile's own pin carries its serving (routing/pins.py)."""
+
+    def _profile_pins(self, monkeypatch, pins):
+        monkeypatch.setattr(openrouter, "pinned_order", lambda tier: pins.get(tier))
+        monkeypatch.setattr(openrouter, "active_pin", lambda tier: None)
+
+    def test_with_no_premium_model_it_takes_the_architecture_serving(self, monkeypatch):
+        """Found 2026-12-03: it took the engineering serving, which need not host
+        the architecture model the call runs on."""
+        monkeypatch.setattr(settings, "model_premium", "")
+        self._profile_pins(monkeypatch, {"engineering": ["EngHost"], "architecture": ["ArchHost"]})
+        assert openrouter.provider_order_for("premium") == ["ArchHost"]
+
+    def test_with_a_premium_model_it_takes_its_own_pin(self, monkeypatch):
+        monkeypatch.setattr(settings, "model_premium", MODEL)
+        # The table startup rebuilds from settings (rebuild_function_models).
+        monkeypatch.setitem(OpenRouterClient.FUNCTION_MODELS, "premium", MODEL)
+        self._profile_pins(monkeypatch, {"architecture": ["ArchHost"], "premium": ["PremHost"]})
+        assert openrouter.provider_order_for("premium") == ["PremHost"]

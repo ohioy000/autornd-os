@@ -130,7 +130,8 @@ class TestPreflightKnowsTheReaderTier:
     def test_the_tier_lists_agree_with_the_tiers_a_pin_may_name(self):
         """A tier added to config but not to preflight would be pinnable and unchecked."""
         assert set(REQUIRED_TIERS + OPTIONAL_TIERS) == set(PINNABLE_TIERS)
-        assert set(CALL_FUNCTIONS) == (set(PINNABLE_TIERS) - {"premium"}) | {"independent"}
+        # A role on the premium tier calls "premium" (owner's ruling, 2026-12-03).
+        assert set(CALL_FUNCTIONS) == set(PINNABLE_TIERS) | {"independent"}
         assert set(PIN_FUNCTIONS) == set(CALL_FUNCTIONS)
 
     def test_a_reader_pin_is_a_tier_this_harness_runs(self):
@@ -275,6 +276,8 @@ class TestThePreflightChecksWhatEachPinChanges:
         by_subject = {f.subject: f for f in findings}
         assert by_subject["pin studio:engineering"].ok is True
         changed = {s for s in by_subject if s.startswith("params studio:")}
+        # A premium role runs on the architecture model and takes its serving, so the
+        # engineering pin does not change it (2026-12-03).
         assert changed == {"params studio:engineering via vendor", "params studio:judge via vendor"}
         assert all(by_subject[s].ok for s in changed)
 

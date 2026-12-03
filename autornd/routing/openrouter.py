@@ -173,6 +173,12 @@ def provider_order_for(function: str) -> list[str]:
     source = function.lower()
     if source == "independent":
         source = "premium" if tier_model("premium", settings.model_premium) else "architecture"
+    elif source == "premium" and not tier_model("premium", settings.model_premium):
+        # A premium role with no premium model runs on the architecture model
+        # (get_model, owner's ruling of 2026-12-03), so it takes that model's
+        # serving. Found 2026-12-03 by the preflight repair: it fell through to
+        # the engineering serving below, which need not host the architecture model.
+        source = "architecture"
     elif (source in PINNABLE_TIERS and source not in OpenRouterClient.FUNCTION_MODELS
           and active_pin(source) is None):
         source = "engineering"
