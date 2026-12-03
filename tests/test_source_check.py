@@ -1390,3 +1390,40 @@ class TestARefusalListingLapsesAndASlowDownIsNoRefusal:
         research._note_fetch(self.URL, self._refused("HTTP 403"))
         assert research.unreadable_sites() == {}, "the count starts again"
         research.reset_unreadable_sites()
+
+
+class TestTheRequestIsNotKeptForOtherRuns:
+    """Owner's approval, 2026-12-03: run 10 retrieved run 11's private problem
+    document from the shared store, where it had been kept as the "Q:" line of
+    sixteen found passages, and cited it as a source."""
+
+    async def test_a_passage_found_for_the_request_is_kept_without_it(self, monkeypatch):
+        stored: list[str] = []
+        monkeypatch.setattr(research, "ingest_text",
+                            lambda text, tag, source="": stored.append(text))
+        monkeypatch.setattr(fetch, "_transport", _served({OTHER: _text(CELL)}))
+        request = "A private brief about the LiFePO4 cutoff"
+        await research_gaps(_client(_documents((OTHER, ""))), request, [request])
+        assert stored, "the passage itself is still kept"
+        assert all(request not in text for text in stored)
+        assert stored[0].startswith(f'The page says: "{CELL}"')
+
+    async def test_a_bundle_that_holds_the_request_is_kept_without_it(self, monkeypatch):
+        """Run 5's request went in as the first of a numbered bundle."""
+        stored: list[str] = []
+        monkeypatch.setattr(research, "ingest_text",
+                            lambda text, tag, source="": stored.append(text))
+        monkeypatch.setattr(fetch, "_transport", _served({OTHER: _text(CELL)}))
+        request = "A private brief about cells"
+        await research_gaps(_client(_documents((OTHER, ""))), request,
+                            [request, "The LiFePO4 cutoff"], max_lookups=1)
+        assert stored and all(request not in text for text in stored)
+
+    async def test_a_gap_keeps_its_question_line(self, monkeypatch):
+        stored: list[str] = []
+        monkeypatch.setattr(research, "ingest_text",
+                            lambda text, tag, source="": stored.append(text))
+        monkeypatch.setattr(fetch, "_transport", _served({OTHER: _text(CELL)}))
+        await research_gaps(_client(_documents((OTHER, ""))),
+                            "A private brief", ["The LiFePO4 cutoff"])
+        assert stored[0].startswith("Q: The LiFePO4 cutoff\n")

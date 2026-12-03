@@ -812,7 +812,7 @@ class TestResearchIsBilled:
             return response
 
         monkeypatch.setattr(client, "chat", fake_chat)
-        monkeypatch.setattr(research, "_remember", lambda finding: None)
+        monkeypatch.setattr(research, "_remember", lambda finding, request="": None)
         # Research checks the store before paying for a lookup; an empty store
         # is what makes this a test of the lookup path.
         monkeypatch.setattr(research, "retrieve", lambda *a, **kw: [])

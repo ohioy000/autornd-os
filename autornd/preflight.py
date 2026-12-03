@@ -74,10 +74,13 @@ NON_PARAMETER_KEYS = frozenset({"model", "messages", "usage", "provider"})
 
 # Every function name the client is called with, which is what a pin is
 # matched on (provider_order_for), not the tier's name in .env. The
-# independent pass calls "independent", not "premium" (phases.py).
+# independent pass calls "independent", not "premium" (phases.py). A role on the
+# premium tier calls "premium" (owner's ruling, 2026-12-03, #361): run 8 paid
+# for three calls and died on a 404 because its 'premium:' pin named a provider
+# that does not serve the premium model, and this check had called the pin unused.
 CALL_FUNCTIONS = ("triage", "engineering", "architecture", "escalation",
                   "research", "search", "judge", "independent", "ranker",
-                  "recompute", "decision", "reader")
+                  "recompute", "decision", "reader", "premium")
 
 
 # A7 (ARCH-20260930-100): temperature is sent on every chat but not required
@@ -155,16 +158,16 @@ def _general_pins() -> list[str]:
 
 
 # Every name a pin can be written under, and the function the client reads it
-# for. A pin is matched on the function a call names (provider_order_for), so
-# 'premium:' is read by no call at all: the independent pass calls
-# 'independent' (phases.py). Measured 2026-09-30 (096): the old check failed a
+# for. A pin is matched on the function a call names (provider_order_for). Until
+# 2026-12-03 'premium:' was read by no call at all, since the independent pass
+# calls 'independent' (phases.py); a role on the premium tier now calls it. Measured 2026-09-30 (096): the old check failed a
 # 'judge:' pin with MODEL_JUDGE unset as "no model is set", while the client
 # applies that pin to the engineering model, and passed a 'premium:' pin the
 # client never applies. A6: the gate refuses exactly what the client would
 # fail on.
 PIN_FUNCTIONS = ("triage", "engineering", "architecture", "escalation",
                  "research", "search", "judge", "independent", "ranker",
-                 "recompute", "decision", "reader")
+                 "recompute", "decision", "reader", "premium")
 
 
 def _function_of(label: str) -> str:
@@ -229,8 +232,12 @@ def _pin_target(name: str, models: dict[str, str]) -> tuple[str | None, str]:
             return models["reader"], ""
         return None, "MODEL_READER is unset, so no reader call is made"
     if name == "premium":
-        return None, ("the independent pass calls function 'independent'; "
-                      "write the pin as independent:<provider>")
+        # A role on the premium tier calls it (owner's ruling, 2026-12-03): the
+        # premium model, else the architecture model, as get_model resolves it.
+        if models.get("premium"):
+            return models["premium"], ""
+        return (models.get("architecture") or models.get("engineering") or None,
+                "MODEL_PREMIUM is unset, so a premium role uses the architecture model")
     return None, ""
 
 

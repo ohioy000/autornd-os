@@ -166,16 +166,24 @@ class TestOptionalTiers:
         (finding,) = [f for f in out if f.subject == "pin recompute"]
         assert finding.ok and "unused" in finding.detail
 
-    def test_a_premium_pin_is_unused_because_no_call_reads_it(self):
-        """The independent pass calls function 'independent' (phases.py), so
-        the client never applies a 'premium:' pin, whether or not its
-        provider serves the model. Until A6 this test failed the pin as a
-        404 the client could never hit."""
+    def test_a_premium_pin_is_checked_against_the_premium_model(self):
+        """A role on the premium tier calls 'premium' (owner's ruling,
+        2026-12-03). Until then this test held the pin unused; run 8 then paid
+        for three calls and died on a 404 because its 'premium:' pin named a
+        provider that does not serve the premium model."""
         out = check({**GOOD, "premium": "vendor/big"}, {"premium": "Friendli"},
                     KNOWN, {"vendor/big": {"Together"}})
-        assert "pin premium" not in _fail_subjects(out)
+        assert "pin premium" in _fail_subjects(out)
+        out = check({**GOOD, "premium": "vendor/big"}, {"premium": "Together"},
+                    KNOWN, {"vendor/big": {"Together"}})
         (finding,) = [f for f in out if f.subject == "pin premium"]
-        assert finding.ok and "independent:<provider>" in finding.detail
+        assert finding.ok and "serves vendor/big" in finding.detail
+
+    def test_a_premium_pin_with_no_premium_model_checks_the_architecture_model(self):
+        out = check({**GOOD, "premium": ""}, {"premium": "Friendli"},
+                    KNOWN, {GOOD["architecture"]: {"Together"}})
+        (finding,) = [f for f in out if f.subject == "pin premium"]
+        assert not finding.ok and GOOD["architecture"] in finding.detail
 
     def test_a_pin_on_a_misspelled_tier_says_so_instead_of_blaming_the_model(self):
         """A tier the harness does not run reads exactly like an unset model

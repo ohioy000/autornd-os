@@ -593,7 +593,7 @@ async def research_gaps(
         if finding is None:
             continue
         findings.append(finding)
-        _remember(finding)   # recalled findings skip this: already stored
+        _remember(finding, request)   # recalled findings skip this: already stored
 
     if findings:
         checked = sum(len(f.checked()) for f in findings)
@@ -1016,7 +1016,7 @@ def source_records(findings: list[Finding]) -> list[dict]:
     } for f in findings]
 
 
-def _remember(finding: Finding) -> None:
+def _remember(finding: Finding, request: str = "") -> None:
     """Keep each passage found in its page, so the next workflow has it.
 
     Ruling D56 (5): only a found passage is kept, one entry per passage, under
@@ -1024,14 +1024,30 @@ def _remember(finding: Finding) -> None:
     read. An answer nothing checked is worth showing to the person running
     this workflow and is not worth becoming permanent context that later runs
     treat as project knowledge.
+
+    The run's own request is never stored as the question (owner's approval,
+    2026-12-03). The request is asked as a question of its own when it is short
+    (lookup_questions), and stands in as the gap wherever scoping names none
+    (knowledge/context.py); either way it went into this shared store as the
+    passage's "Q:" line. Run 11's 3,420-character problem document went in that
+    way, and run 10 retrieved sixteen passages headed by it and cited it as
+    "the supplied research note". A passage
+    found by a question that holds the request is kept with its page and no
+    question; a gap, which is the lookup's own wording, keeps its line, which
+    recall matches on.
     """
     asked = finding.asked or [finding.question]
+    whole = (request or "").strip()
     for quote in finding.quotes:
         if quote.status != "found" or not 1 <= quote.question <= len(asked):
             continue
+        question = asked[quote.question - 1]
+        # Contained, not equal: one lookup that asks several questions stores them as a
+        # numbered bundle (_bundle), and run 5's request went in as "1. <request>".
+        head = "" if whole and whole in question else f"Q: {question}\n"
         try:
             ingest_text(
-                f"Q: {asked[quote.question - 1]}\n"
+                f"{head}"
                 f'The page says: "{quote.text}"\n'
                 f"Page: {quote.url} (fetched {quote.fetched_at}, "
                 f"sha256 {quote.sha256})",
