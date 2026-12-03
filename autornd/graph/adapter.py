@@ -564,7 +564,26 @@ class PhaseRunner:
 
     async def _phase_triage(self, node: Node, state: ExecutionState):
         verdict, response = await phases.run_triage(self.client, state.request)
+        self._ask_for_a_premium_limit(verdict)
         return verdict, [response]
+
+    def _ask_for_a_premium_limit(self, verdict) -> None:
+        """Stop here when triage assigned a premium role and the caller set no limit.
+
+        Owner's ruling, 2026-12-03: the caller is asked for a premium limit right
+        after triage, before the lookup and the answer are paid for; the client
+        refuses a premium call with no limit as well, so no path spends past it.
+        """
+        from autornd.routing.openrouter import PremiumLimitNeeded
+        from autornd.specialists.registry import get_specialist
+
+        needs = getattr(self.client, "needs_premium_limit", None)
+        if not callable(needs) or not needs():
+            return
+        if any(get_specialist(role).router_function == "premium"
+               for role in verdict.specialists or []):
+            model = self.client.get_model("premium")
+            raise PremiumLimitNeeded(model, self.client._estimate_cost(model, 0, 1))
 
     async def _phase_asks(self, node: Node, state: ExecutionState):
         """The asks node (Ruling D51 (1)): what the request

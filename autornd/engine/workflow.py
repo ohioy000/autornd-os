@@ -270,6 +270,20 @@ class WorkflowEngine:
                 logger.exception(
                     "Workflow %d: the candidate could not be recorded "
                     "after the failure", workflow.id)
+            # Owner's ruling, 2026-12-03: a run stopped for want of a premium
+            # limit says so as a typed record the caller can read, beside the
+            # sentence in `error`. Zero cost, through the phase channel, as the
+            # candidate is. No DB schema change.
+            from autornd.routing.openrouter import (PREMIUM_EXAMPLE_TOKENS,
+                                                    PremiumLimitNeeded)
+            if isinstance(exc, PremiumLimitNeeded):
+                on_phase("premium_limit",
+                         {"model": exc.model, "rate_per_output_token": exc.rate,
+                          "example_reply_tokens": PREMIUM_EXAMPLE_TOKENS,
+                          "example_reply_cost": round(exc.rate * PREMIUM_EXAMPLE_TOKENS, 4)},
+                         [ModelResponse(content="", model="", prompt_tokens=0,
+                                        completion_tokens=0, cost=0.0)],
+                         0)
             await self._flush_phases(workflow, pending_saves, chain)
             # The failed terminal reconciles the same figures. A
             # call can be accounted and its phase write never
