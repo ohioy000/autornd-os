@@ -2,7 +2,7 @@
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-2804%20passing-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-2806%20passing-brightgreen.svg)](#testing)
 
 **A harness that lets low-cost models answer precise expert questions, shows what each answer rested on, and says honestly what it checked.**
 
@@ -373,6 +373,7 @@ The engineering profile's roster (`profiles/engineering.yaml`), each with a doma
 | Frontend Engineer | UI frameworks, data visualisation, responsive design |
 | Test Engineer | validation plans, test protocols, quality assurance |
 | Supply Chain | cost, sourcing, compliance |
+| Applied Mathematician | proofs, bounds, combinatorics, algebra, numerical methods |
 
 Triage assigns specialists for each run. In the default workflow one lead writes the answer. Review teams are used by `full-team` only.
 
