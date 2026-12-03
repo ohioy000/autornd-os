@@ -228,30 +228,29 @@ DOCUMENT_EXCERPTS = 3
 MAX_DOCUMENTS = 6
 
 # A run whose triage sent it to a premium role, with a premium limit set, reads
-# more (owner's ruling, 2026-12-03: "way more context" for the hard problems, in
-# a budgeted fashion). Twice the pages, each whole up to eight times as long, and
-# four times the excerpts of a longer one. Chosen, not measured. The worst case
-# is twelve pages of 32,000 characters, about 100,000 tokens of grounding: at the
-# premium model's prompt rate of 2026-12-03 about a seventh of a dollar a call,
-# inside a limit of a dollar or more, and the spend guard bounds it either way.
-PREMIUM_READING = {"pages": 2, "whole": 8, "excerpts": 4}
+# more (owner's rulings, 2026-12-03: "way more context" for the hard problems, in
+# a budgeted fashion, the context paid from 40 percent of the premium limit). The
+# client works out how many characters of pages that share buys and fits
+# (OpenRouterClient.premium_reading_chars); the run reads twice the pages and
+# hands on a page whole up to its part of those characters, and of a longer page
+# as many excerpts as that part holds. Never less than any other run reads.
+PREMIUM_PAGES = 2
 # Set for the run's own task by the triage phase (graph/adapter.py), so two runs
-# at once each read at their own width.
-wide_reading: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "wide_reading", default=False)
-
-
-def _reading(name: str, base: int) -> int:
-    """`base`, scaled by PREMIUM_READING[name] when the run reads wide."""
-    return base * PREMIUM_READING[name] if wide_reading.get() else base
+# at once each read at their own width. 0 reads as any other run.
+reading_chars: contextvars.ContextVar[int] = contextvars.ContextVar(
+    "reading_chars", default=0)
 
 
 def _max_documents() -> int:
-    return _reading("pages", MAX_DOCUMENTS)
+    return MAX_DOCUMENTS * PREMIUM_PAGES if reading_chars.get() else MAX_DOCUMENTS
 
 
 def _whole_chars() -> int:
-    return _reading("whole", DOCUMENT_WHOLE_CHARS)
+    return max(DOCUMENT_WHOLE_CHARS, reading_chars.get() // _max_documents())
+
+
+def _excerpt_count() -> int:
+    return max(DOCUMENT_EXCERPTS, _whole_chars() // DOCUMENT_EXCERPT_CHARS)
 
 # The reader tier (owner's ruling, 2026-11-20). A page too long to hand on whole
 # is cut into the READER_CHUNKS stretches that share the most words with the
@@ -681,7 +680,7 @@ def _excerpts(text: str, terms: set[str], size: int = DOCUMENT_EXCERPT_CHARS,
     what a lookup hands on, and the reader tier asks for longer ones.
     """
     if count is None:
-        count = _reading("excerpts", DOCUMENT_EXCERPTS)
+        count = _excerpt_count()
     if len(text) <= _whole_chars():
         return [text.strip()] if text.strip() else []
     lines = [line.strip() for line in text.splitlines() if line.strip()]
