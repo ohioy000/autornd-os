@@ -2,7 +2,7 @@
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-2833%20passing-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-2837%20passing-brightgreen.svg)](#testing)
 
 **A harness that lets low-cost models answer precise expert questions, shows what each answer rested on, and says honestly what it checked.**
 
@@ -119,7 +119,7 @@ curl http://localhost:8100/api/workflows/<id>
 
 Poll until `status` is `completed`, `blocked` or `escalated`. With authentication on, add `-H "Authorization: Bearer <your API key or token>"`. A request may name its workflow: `{"request": "...", "workflow": "verify-first"}`.
 
-**The premium model needs a spend limit.** When a premium model is set and triage sends a request to a role on the premium tier (in the engineering profile, the Applied Mathematician), the run stops after triage and asks. Its `error` says so, and `premium_limit_needed` gives the model, its price per output token and what a 65,536-token reply costs. Submit again with `premium_limit_usd`, the most you will spend on it (above 0, at most 100): `{"request": "...", "premium_limit_usd": 2}`. It is added to the run's spend ceiling, and a premium reply gets as many tokens as half of it buys, up to 262,144.
+**The premium model needs a spend limit.** When a premium model is set and triage sends a request to a role on the premium tier (in the engineering profile, the Applied Mathematician), the run stops after triage and asks. Its `error` says so, and `premium_limit_needed` gives the model, its price per output token and what a 65,536-token reply costs. Submit again with `premium_limit_usd`, the most you will spend on it (above 0, at most 100): `{"request": "...", "premium_limit_usd": 2}`. It is added to the run's spend ceiling, and the premium run is given more to work with, paid from it: a premium reply gets as many tokens as what is left of the limit buys, up to 524,288; the run's lookups read twice the pages and hand on more of each; and the premium role is asked to check its reading of each definition on small cases before it answers.
 
 Both paths return the same record under `data`:
 

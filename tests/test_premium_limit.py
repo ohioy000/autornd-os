@@ -23,6 +23,16 @@ MODEL = "vendor/premium-model"
 RATES = (1e-6, 5e-6)
 
 
+@pytest.fixture(autouse=True)
+def _narrow_reading():
+    """Wide reading is set for a run's own task; a test that sets it in the
+    shared test context must not leave it set for the next."""
+    from autornd.knowledge.research import wide_reading
+    token = wide_reading.set(False)
+    yield
+    wide_reading.reset(token)
+
+
 @pytest.fixture
 def premium(monkeypatch):
     monkeypatch.setattr(settings, "model_premium", MODEL)
@@ -38,11 +48,6 @@ class TestThePremiumReplyNeedsALimit:
         assert "premium_limit_usd" in str(caught.value)
         # 65,536 tokens at '$5' per million is about '$0.33'.
         assert "$0.33" in str(caught.value)
-
-    def test_the_reply_gets_what_half_the_limit_buys(self, premium):
-        premium.premium_limit = 1.0
-        # '$0.50' at '$5' per million is 100,000 tokens, give or take float rounding.
-        assert premium.premium_reply_tokens(MODEL, 4096) in (99_999, 100_000)
 
     def test_the_reply_is_capped(self, premium):
         premium.premium_limit = 100.0
@@ -186,3 +191,83 @@ class TestAPremiumCallTakesItsModelsServing:
         monkeypatch.setitem(OpenRouterClient.FUNCTION_MODELS, "premium", MODEL)
         self._profile_pins(monkeypatch, {"architecture": ["ArchHost"], "premium": ["PremHost"]})
         assert openrouter.provider_order_for("premium") == ["PremHost"]
+
+
+class TestAPremiumRunGetsMoreRoom:
+    """Owner's ruling, 2026-12-03: hard problems get "way more context", budgeted."""
+
+    def test_the_reply_gets_what_is_left_of_the_whole_limit(self, premium):
+        premium.premium_limit = 1.0
+        # '$1' at '$5' per million is 200,000 tokens, give or take float rounding.
+        assert premium.premium_reply_tokens(MODEL, 4096) in (199_999, 200_000)
+        premium.spend_by_function["premium"] = 0.5
+        assert premium.premium_reply_tokens(MODEL, 4096) in (99_999, 100_000)
+
+    def test_a_premium_run_with_a_limit_reads_wide(self, premium):
+        import contextvars
+
+        from autornd.knowledge import research
+
+        def triage():
+            set_profile(load_profile("engineering"))
+            try:
+                PhaseRunner(premium)._ask_for_a_premium_limit(
+                    SimpleNamespace(specialists=["applied_mathematician"]))
+            finally:
+                reset_profile()
+            return research._max_documents(), research._whole_chars()
+
+        premium.premium_limit = 1.0
+        wide = contextvars.copy_context().run(triage)
+        assert wide == (research.MAX_DOCUMENTS * 2, research.DOCUMENT_WHOLE_CHARS * 8)
+        # Another run's task does not read wide.
+        assert research._max_documents() == research.MAX_DOCUMENTS
+
+    def test_a_run_with_no_premium_role_reads_as_before(self, premium):
+        import contextvars
+
+        from autornd.knowledge import research
+
+        def triage():
+            set_profile(load_profile("engineering"))
+            try:
+                PhaseRunner(premium)._ask_for_a_premium_limit(
+                    SimpleNamespace(specialists=["electrical_engineer"]))
+            finally:
+                reset_profile()
+            return research._max_documents()
+
+        premium.premium_limit = 1.0
+        assert contextvars.copy_context().run(triage) == research.MAX_DOCUMENTS
+
+    def test_a_wide_run_hands_on_more_of_a_long_page(self):
+        import contextvars
+
+        from autornd.knowledge import research
+        page = "\n".join(f"line {i} of filler text about something else" if i % 50
+                         else f"line {i}: the cutoff voltage is stated here"
+                         for i in range(3000))
+
+        def read():
+            research.wide_reading.set(True)
+            return research._excerpts(page, {"cutoff"})
+        narrow = research._excerpts(page, {"cutoff"})
+        wide = contextvars.copy_context().run(read)
+        assert len(narrow) == research.DOCUMENT_EXCERPTS
+        assert len(wide) == research.DOCUMENT_EXCERPTS * 4
+
+    async def test_a_premium_lead_is_told_to_check_its_reading(self, monkeypatch):
+        from autornd.engine import phases
+        seen = {}
+
+        class Lead:
+            router_function = "premium"
+            name = "Applied Mathematician"
+
+            async def run(self, client, prompt, **kw):
+                seen["prompt"] = prompt
+                raise RuntimeError("stop here")
+        monkeypatch.setattr(phases, "select_lead", lambda *a: (Lead(), []))
+        with pytest.raises(RuntimeError, match="stop here"):
+            await phases.run_implement(None, "Prove it.", None, [], 1)
+        assert phases.PREMIUM_WORK_NOTE in seen["prompt"]

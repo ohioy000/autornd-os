@@ -426,9 +426,10 @@ class PremiumLimitNeeded(BudgetExceeded):
 # limit: the length run 6's reasoning model used up without an answer.
 PREMIUM_EXAMPLE_TOKENS = 65_536
 # The longest premium reply the limit can buy, whatever its size. Chosen, not
-# measured: four times the reply run 6 needed and more, under every serving's
-# advertised ceiling for the premium model of 2026-12-03 (943,718).
-PREMIUM_MAX_REPLY_TOKENS = 262_144
+# measured: eight times the 65,536 run 6 used up, under every serving's
+# advertised ceiling for the premium model of 2026-12-03 (943,718). Raised from
+# 262,144 the same day on the owner's ruling ("way more context").
+PREMIUM_MAX_REPLY_TOKENS = 524_288
 
 
 class MissingProviderKey(RuntimeError):
@@ -1008,20 +1009,26 @@ class OpenRouterClient:
         return self._client
 
     def premium_reply_tokens(self, model: str, asked: int) -> int:
-        """The room a premium reply gets: what half the caller's premium limit buys.
+        """The room a premium reply gets: what is left of the caller's premium limit buys.
 
-        Owner's ruling, 2026-12-03. No limit: the call is refused before any
-        spend (PremiumLimitNeeded). Half, so a reply that comes back empty can
-        be written once more inside the limit. Never below what the node asked
-        for, never above PREMIUM_MAX_REPLY_TOKENS; a model with no published
-        rate keeps what it asked for.
+        Owner's rulings, 2026-12-03. No limit: the call is refused before any
+        spend (PremiumLimitNeeded). The whole limit, raised from half the same
+        day ("way more context", budgeted): runs 10 and 11 used about 20,000
+        reply tokens of the room half bought, and the limit is the budget. The
+        price: a reply that comes back empty has no room left to be written
+        again, and the spend guard stops the run. Never below what the node
+        asked for, never above PREMIUM_MAX_REPLY_TOKENS; a model with no
+        published rate keeps what it asked for.
         """
         rate = self._estimate_cost(model, 0, 1)
         if self.premium_limit is None:
             raise PremiumLimitNeeded(model, rate)
         if rate <= 0:
             return asked
-        bought = int((self.premium_limit / 2) / rate)
+        # What is left of the limit, so a second premium call in the run (a
+        # revision) gets the rest rather than being refused by the spend guard.
+        left = self.premium_limit - self.spend_by_function.get("premium", 0.0)
+        bought = int(max(left, 0.0) / rate)
         return max(asked, min(bought, PREMIUM_MAX_REPLY_TOKENS))
 
     def needs_premium_limit(self) -> bool:

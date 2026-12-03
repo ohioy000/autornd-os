@@ -830,6 +830,15 @@ THE PREVIOUS ATTEMPT LEFT THESE SUCCESS CRITERIA UNMET — satisfy each one:
 {body}{tail}"""
 
 
+# Added to the implement prompt when the lead is on the premium tier (owner's
+# ruling, 2026-12-03: hard problems get "way more context", budgeted). Run 11's
+# answer misread one definition in its question; the smallest case did not show
+# the error and the next one did.
+PREMIUM_WORK_NOTE = """
+
+You are on the premium tier: this request was judged hard, and the caller set aside a large budget for your answer. Use it. Before you answer, restate each definition the request gives in your own notation and check that your reading matches the request's wording exactly, including which matrix, basis or form each object is defined by. Then test every construction or formula you claim on the smallest cases by hand, and on at least one case beyond the smallest, since a misreading can hold at the first case and fail at the next. Say in the answer which cases you checked."""
+
+
 async def run_implement(
     client: OpenRouterClient,
     request: str,
@@ -1026,6 +1035,8 @@ Original request:
     responses: list[ModelResponse] = []
 
     lead, reviewers = select_lead(specialists, primary_domain)
+    if lead.router_function == "premium":
+        implement_prompt += PREMIUM_WORK_NOTE
 
     # Step 1: Lead implements.
     #
