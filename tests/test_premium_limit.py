@@ -2,8 +2,8 @@
 
 **Why.** The premium model costs several times the other seats, and run 6 showed an abstract question can
 use a long reply: the architecture model spent all 65,536 tokens of its reasoning twice and wrote nothing.
-So the harness asks the caller for a limit before any premium spend, and gives the premium reply the room
-half that limit buys, so an empty reply can be written once more inside it.
+So the harness asks the caller for a limit before any premium spend, and spends it on the premium run:
+60 percent buys the reply and its reasoning, 40 percent buys pages for the run to read.
 """
 from __future__ import annotations
 
@@ -27,10 +27,10 @@ RATES = (1e-6, 5e-6)
 def _narrow_reading():
     """Wide reading is set for a run's own task; a test that sets it in the
     shared test context must not leave it set for the next."""
-    from autornd.knowledge.research import wide_reading
-    token = wide_reading.set(False)
+    from autornd.knowledge.research import reading_chars
+    token = reading_chars.set(0)
     yield
-    wide_reading.reset(token)
+    reading_chars.reset(token)
 
 
 @pytest.fixture
@@ -196,14 +196,16 @@ class TestAPremiumCallTakesItsModelsServing:
 class TestAPremiumRunGetsMoreRoom:
     """Owner's ruling, 2026-12-03: hard problems get "way more context", budgeted."""
 
-    def test_the_reply_gets_what_is_left_of_the_whole_limit(self, premium):
+    def test_the_reply_gets_sixty_percent_of_what_is_left(self, premium):
         premium.premium_limit = 1.0
-        # '$1' at '$5' per million is 200,000 tokens, give or take float rounding.
-        assert premium.premium_reply_tokens(MODEL, 4096) in (199_999, 200_000)
+        # 60 cents at '$5' per million is 120,000 tokens, give or take float rounding.
+        assert premium.premium_reply_tokens(MODEL, 4096) in (119_999, 120_000)
         premium.spend_by_function["premium"] = 0.5
-        assert premium.premium_reply_tokens(MODEL, 4096) in (99_999, 100_000)
+        assert premium.premium_reply_tokens(MODEL, 4096) in (59_999, 60_000)
 
-    def test_a_premium_run_with_a_limit_reads_wide(self, premium):
+    def test_a_premium_run_with_a_limit_reads_wide(self, premium, monkeypatch):
+        monkeypatch.setattr(OpenRouterClient, "FUNCTION_MODELS", {"premium": MODEL})
+        monkeypatch.setitem(openrouter._model_context, MODEL, 1_000_000)
         import contextvars
 
         from autornd.knowledge import research
@@ -217,9 +219,11 @@ class TestAPremiumRunGetsMoreRoom:
                 reset_profile()
             return research._max_documents(), research._whole_chars()
 
-        premium.premium_limit = 1.0
+        premium.premium_limit = 0.1
         wide = contextvars.copy_context().run(triage)
-        assert wide == (research.MAX_DOCUMENTS * 2, research.DOCUMENT_WHOLE_CHARS * 8)
+        # 4 cents at '$1' per million prompt tokens is 40,000 tokens, 160,000
+        # characters, over twelve pages.
+        assert wide == (research.MAX_DOCUMENTS * 2, 160_000 // (research.MAX_DOCUMENTS * 2))
         # Another run's task does not read wide.
         assert research._max_documents() == research.MAX_DOCUMENTS
 
@@ -249,12 +253,13 @@ class TestAPremiumRunGetsMoreRoom:
                          for i in range(3000))
 
         def read():
-            research.wide_reading.set(True)
+            # Room for 12,000 characters a page: ten excerpts of 1,200.
+            research.reading_chars.set(12_000 * research.MAX_DOCUMENTS * 2)
             return research._excerpts(page, {"cutoff"})
         narrow = research._excerpts(page, {"cutoff"})
         wide = contextvars.copy_context().run(read)
         assert len(narrow) == research.DOCUMENT_EXCERPTS
-        assert len(wide) == research.DOCUMENT_EXCERPTS * 4
+        assert len(wide) == 10
 
     async def test_a_premium_lead_is_told_to_check_its_reading(self, monkeypatch):
         from autornd.engine import phases
@@ -271,3 +276,85 @@ class TestAPremiumRunGetsMoreRoom:
         with pytest.raises(RuntimeError, match="stop here"):
             await phases.run_implement(None, "Prove it.", None, [], 1)
         assert phases.PREMIUM_WORK_NOTE in seen["prompt"]
+
+
+class TestThePagesAreBoughtFromFortyPercent:
+    """Owner's ruling, 2026-12-03: 60 40, reasoning first; context from the limit by simple sums."""
+
+    @pytest.fixture
+    def windows(self, premium, monkeypatch):
+        monkeypatch.setattr(OpenRouterClient, "FUNCTION_MODELS",
+                            {"premium": MODEL, "engineering": "vendor/other"})
+        monkeypatch.setitem(openrouter._model_context, MODEL, 1_000_000)
+        monkeypatch.setitem(openrouter._model_context, "vendor/other", 1_000_000)
+        return premium
+
+    def test_forty_percent_at_the_prompt_rate_four_characters_a_token(self, windows):
+        windows.premium_limit = 0.1
+        # 4 cents at '$1' per million is 40,000 tokens.
+        assert windows.premium_reading_chars(MODEL) == 160_000
+
+    def test_the_pages_fit_half_the_smallest_window(self, windows, monkeypatch):
+        monkeypatch.setitem(openrouter._model_context, "vendor/other", 200_000)
+        windows.premium_limit = 10.0
+        assert windows.premium_reading_chars(MODEL) == 100_000 * 4
+
+    def test_the_pages_leave_the_premium_window_room_for_the_reply(self, windows):
+        windows.premium_limit = 10.0
+        # The reply buys 1.2 million tokens, capped at 524,288.
+        fits = 1_000_000 - PREMIUM_MAX_REPLY_TOKENS - openrouter.PREMIUM_PROMPT_ROOM_TOKENS
+        assert windows.premium_reading_chars(MODEL) == fits * 4
+
+    def test_a_window_nobody_stated_is_taken_small(self, windows, monkeypatch):
+        monkeypatch.delitem(openrouter._model_context, "vendor/other")
+        windows.premium_limit = 10.0
+        assert windows.premium_reading_chars(MODEL) == (
+            openrouter.UNKNOWN_CONTEXT_TOKENS // 2 * 4)
+
+    def test_a_seat_that_does_not_read_the_pages_does_not_cap_them(self, windows, monkeypatch):
+        monkeypatch.setitem(OpenRouterClient.FUNCTION_MODELS, "search", "vendor/small")
+        monkeypatch.setitem(openrouter._model_context, "vendor/small", 1_000)
+        windows.premium_limit = 0.1
+        assert windows.premium_reading_chars(MODEL) == 160_000
+
+    def test_no_limit_or_no_rate_reads_as_any_other_run(self, windows, monkeypatch):
+        assert windows.premium_reading_chars(MODEL) == 0
+        windows.premium_limit = 1.0
+        monkeypatch.delitem(openrouter._model_pricing, MODEL)
+        assert windows.premium_reading_chars(MODEL) == 0
+
+    def test_a_small_budget_never_reads_less_than_another_run(self):
+        import contextvars
+
+        from autornd.knowledge import research
+
+        def read():
+            research.reading_chars.set(1)
+            return research._whole_chars(), research._excerpt_count()
+        assert contextvars.copy_context().run(read) == (
+            research.DOCUMENT_WHOLE_CHARS, research.DOCUMENT_EXCERPTS)
+
+
+@pytest.mark.asyncio
+class TestAPremiumCallWaitsForItsReply:
+    """Run 13 (2026-12-03) failed at the client's 120-second wait on a long premium reply."""
+
+    async def _timeout_of(self, function, monkeypatch):
+        seen = {}
+
+        class Client:
+            async def post(self, path, json, **kw):
+                seen.update(kw)
+                return "ok"
+        client = OpenRouterClient(api_key="test")
+        await client._post_retrying_transient_faults(
+            Client(), "/chat/completions", {}, MODEL, function, 0, 100, [None])
+        return seen.get("timeout")
+
+    async def test_a_premium_call_waits_as_long_as_the_run_budget(self, monkeypatch):
+        monkeypatch.setattr(settings, "run_time_budget_seconds", 1800.0)
+        timeout = await self._timeout_of("premium", monkeypatch)
+        assert timeout.read == 1800.0 and timeout.connect == 120.0
+
+    async def test_any_other_call_keeps_the_client_wait(self, monkeypatch):
+        assert await self._timeout_of("engineering", monkeypatch) is None

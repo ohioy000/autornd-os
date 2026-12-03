@@ -585,10 +585,13 @@ class PhaseRunner:
             model = self.client.get_model("premium")
             raise PremiumLimitNeeded(model, self.client._estimate_cost(model, 0, 1))
         if getattr(self.client, "premium_limit", None) is not None:
-            # A premium run with a limit reads wide (owner's ruling, 2026-12-03),
-            # for this run's own task only (knowledge/research.py).
-            from autornd.knowledge.research import wide_reading
-            wide_reading.set(True)
+            # A premium run with a limit reads wide, paid from the limit's context
+            # share (owner's rulings, 2026-12-03), for this run's own task only
+            # (knowledge/research.py).
+            from autornd.knowledge.research import reading_chars
+            chars = getattr(self.client, "premium_reading_chars", None)
+            if callable(chars):
+                reading_chars.set(chars(self.client.get_model("premium")))
 
     async def _phase_asks(self, node: Node, state: ExecutionState):
         """The asks node (Ruling D51 (1)): what the request

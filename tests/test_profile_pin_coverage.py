@@ -46,7 +46,7 @@ def _provider(monkeypatch, listed: dict[str, tuple[str, str]], confirmed: frozen
     per-model endpoints route answers 200 for the ids in `confirmed` and 404 for any other."""
     import autornd.routing.openrouter as orr
 
-    for name in ("_model_pricing", "_model_per_request", "_model_status"):
+    for name in ("_model_pricing", "_model_per_request", "_model_status", "_model_context"):
         monkeypatch.setattr(orr, name, {})
 
     async def get(url, **kw):
@@ -54,7 +54,8 @@ def _provider(monkeypatch, listed: dict[str, tuple[str, str]], confirmed: frozen
         if url.endswith("/endpoints"):
             model = url.split("/models/", 1)[1].removesuffix("/endpoints")
             return httpx.Response(200 if model in confirmed else 404, json={}, request=request)
-        data = [{"id": m, "pricing": {"prompt": p, "completion": c}} for m, (p, c) in listed.items()]
+        data = [{"id": m, "pricing": {"prompt": p, "completion": c}, "context_length": 200_000}
+                for m, (p, c) in listed.items()]
         return httpx.Response(200, json={"data": data}, request=request)
 
     client = AsyncMock()
@@ -103,6 +104,15 @@ class TestHealthAndTheSpendGuardSeeEveryPin:
         monkeypatch.setattr(settings, "profile_models", "finance:triage=vendor/fin-model:exacto")
         await check_models()
         assert orr._model_pricing["vendor/fin-model:exacto"] == (0.000001, 0.000003)
+
+    async def test_the_context_window_is_kept_for_a_model_and_its_variant(self, monkeypatch):
+        """A premium run's pages are fitted to it (premium_reading_chars, 2026-12-03)."""
+        orr = _provider(monkeypatch, {**TIER_PRICES, "vendor/fin-model": ("0.000001", "0.000003")},
+                        confirmed=frozenset({"vendor/fin-model:exacto"}))
+        monkeypatch.setattr(settings, "profile_models", "finance:triage=vendor/fin-model:exacto")
+        await check_models()
+        assert orr._model_context["vendor/fin-model"] == 200_000
+        assert orr._model_context["vendor/fin-model:exacto"] == 200_000
 
     async def test_a_pin_the_catalogue_does_not_list_shows_in_health_as_unverified(self, monkeypatch):
         from autornd.api.routes import health

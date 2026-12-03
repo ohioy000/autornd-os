@@ -430,6 +430,25 @@ PREMIUM_EXAMPLE_TOKENS = 65_536
 # advertised ceiling for the premium model of 2026-12-03 (943,718). Raised from
 # 262,144 the same day on the owner's ruling ("way more context").
 PREMIUM_MAX_REPLY_TOKENS = 524_288
+# How a premium limit is split (owner's ruling, 2026-12-03, "favoring reasoning,
+# say 60 40"): this share buys the reply and its reasoning, the rest buys context,
+# the pages the run's lookups hand on (premium_reading_chars).
+PREMIUM_REPLY_SHARE = 0.6
+# Characters to a token, for turning the context share into pages. A plain
+# estimate; the spend guard prices what is actually sent.
+CHARS_PER_TOKEN = 4
+# Room kept in the premium model's window for the prompt's own text beside the
+# pages and the reply. Chosen, not measured.
+PREMIUM_PROMPT_ROOM_TOKENS = 16_384
+# A model whose catalogue entry gives no context window is taken to have this
+# one, so the pages never outgrow a window nobody stated. Chosen, not measured.
+UNKNOWN_CONTEXT_TOKENS = 131_072
+# The seats whose prompts carry the pages a run's lookups hand on (the plan, the
+# answer, its reviews, judges and recompute samples; graph/adapter.py passes
+# them the run's context). The search, ranker and reader seats read pages before
+# they are handed on, and are not counted.
+SEATS_THAT_READ_PAGES = ("architecture", "engineering", "escalation", "judge",
+                         "recompute", "premium")
 
 
 class MissingProviderKey(RuntimeError):
@@ -880,6 +899,9 @@ class OpenRouterClient:
         """
         for attempt in range(_TRANSIENT_TLS_ATTEMPTS):
             try:
+                if function == "premium":
+                    return await client.post(path, json=payload,
+                                             timeout=_premium_timeout())
                 return await client.post(path, json=payload)
             except Exception as exc:
                 if _is_transient_tls_alert(exc):
@@ -1015,11 +1037,12 @@ class OpenRouterClient:
         """The room a premium reply gets: what is left of the caller's premium limit buys.
 
         Owner's rulings, 2026-12-03. No limit: the call is refused before any
-        spend (PremiumLimitNeeded). The whole limit, raised from half the same
-        day ("way more context", budgeted): runs 10 and 11 used about 20,000
-        reply tokens of the room half bought, and the limit is the budget. The
-        price: a reply that comes back empty has no room left to be written
-        again, and the spend guard stops the run. Never below what the node
+        spend (PremiumLimitNeeded). The reply's share of what is left of the
+        limit (PREMIUM_REPLY_SHARE, 60 percent; the rest pays for the pages,
+        premium_reading_chars): runs 10 and 11 used about 20,000 reply tokens
+        of the room half the limit bought. The price: a reply that comes back
+        empty has little room left to be written again, and the spend guard
+        stops the run. Never below what the node
         asked for, never above PREMIUM_MAX_REPLY_TOKENS; a model with no
         published rate keeps what it asked for.
         """
@@ -1031,8 +1054,32 @@ class OpenRouterClient:
         # What is left of the limit, so a second premium call in the run (a
         # revision) gets the rest rather than being refused by the spend guard.
         left = self.premium_limit - self.spend_by_function.get("premium", 0.0)
-        bought = int(max(left, 0.0) / rate)
+        bought = int(PREMIUM_REPLY_SHARE * max(left, 0.0) / rate)
         return max(asked, min(bought, PREMIUM_MAX_REPLY_TOKENS))
+
+    def premium_reading_chars(self, model: str) -> int:
+        """How many characters of pages a premium run's lookups may hand on.
+
+        Owner's ruling, 2026-12-03: the context share of the premium limit
+        (1 - PREMIUM_REPLY_SHARE) at the model's prompt rate, in tokens, times
+        CHARS_PER_TOKEN. Never more than fits: half the smallest window among the
+        seats that read them (SEATS_THAT_READ_PAGES), not the premium one alone,
+        and the premium window less the reply the limit buys and room for the
+        prompt. 0 means read as any other run: no limit, or no prompt rate.
+        """
+        if self.premium_limit is None:
+            return 0
+        prompt_rate = _model_pricing.get(model, (0.0, 0.0))[0]
+        if prompt_rate <= 0:
+            return 0
+        bought = (1 - PREMIUM_REPLY_SHARE) * self.premium_limit / prompt_rate
+        seats = {self.FUNCTION_MODELS.get(seat) for seat in SEATS_THAT_READ_PAGES}
+        windows = [_model_context.get(m, UNKNOWN_CONTEXT_TOKENS) for m in seats | {model} if m]
+        reply = self.premium_reply_tokens(model, 0)
+        fits = min(min(windows) // 2,
+                   _model_context.get(model, UNKNOWN_CONTEXT_TOKENS)
+                   - reply - PREMIUM_PROMPT_ROOM_TOKENS)
+        return max(0, int(min(bought, fits))) * CHARS_PER_TOKEN
 
     def needs_premium_limit(self) -> bool:
         """Would a premium call be refused for want of a limit?"""
@@ -1701,6 +1748,22 @@ _model_status: dict[str, dict] = {}
 # model id -> (prompt rate, completion rate) per token, from the provider catalogue
 _model_pricing: dict[str, tuple[float, float]] = {}
 
+# model id -> its context window in tokens, from the provider catalogue
+# (premium_reading_chars keeps a premium run's pages inside it)
+_model_context: dict[str, int] = {}
+
+
+def _premium_timeout() -> httpx.Timeout:
+    """How long a premium call may wait for its reply.
+
+    The client waits 120 seconds for a reply, and a call that is not streamed
+    sends nothing until the reply is written: run 13 (2026-12-03) asked for a
+    long premium reply and failed at 120 seconds with a read timeout. A premium
+    call waits as long as the run's time budget, which the watchdog (D38) keeps.
+    """
+    budget = settings.run_time_budget_seconds
+    return httpx.Timeout(120.0, read=budget if budget else None)
+
 # model id -> the flat per-request charge (the catalogue's per-request
 # components, a search surcharge among them), from the provider
 # catalogue. The worst-case bound adds it once per request the call
@@ -1923,6 +1986,8 @@ async def check_models() -> dict[str, dict]:
                     continue
                 prompt_rate, completion_rate, per_request = bound
                 _model_pricing[m["id"]] = (prompt_rate, completion_rate)
+                if isinstance(m.get("context_length"), int) and m["context_length"] > 0:
+                    _model_context[m["id"]] = m["context_length"]
                 # The per-request components, at their highest, the bound adds
                 # once per request, recorded beside the token rates so the
                 # guard charges them on every call.
@@ -1952,6 +2017,8 @@ async def check_models() -> dict[str, dict]:
         base, _separator, _variant = model_id.rpartition(":")
         if base in _model_pricing:
             _model_pricing[model_id] = _model_pricing[base]
+            if base in _model_context:
+                _model_context[model_id] = _model_context[base]
             if base in _model_per_request:
                 _model_per_request[model_id] = (
                     _model_per_request[base])
