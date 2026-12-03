@@ -236,6 +236,11 @@ async def run_triage(
             "  not a subject — the subject goes in `domains`. Name each role yourself in\n"
             "  one or two lowercase words."
         )
+    # Owner's ruling, 2026-12-03: risk for purely abstract work is its
+    # difficulty, not its danger. Run 6 (the Kakeya question for Kerdock arms,
+    # an open problem) was rated low, and low-risk work looks less up and is
+    # reviewed by fewer. The rule is in the guide every profile shares, because
+    # the risk axis must not move with the profile (general.yaml).
     prompt = f"""\
 Classify this {f['request_kind']}. Return JSON with:
 {domains_block}
@@ -278,6 +283,15 @@ it is critical, and if the worst case is rework or an unhappy audience it stays
 low or medium.
 
 Do not escalate because a subject sounds technical, expensive or unfamiliar.
+
+Work that is purely abstract — a proof, a bound, a derivation, a question in
+mathematics or theory that nobody will build, follow or release — cannot harm
+anyone, so judge its risk by how hard it is to get right instead:
+- low: a routine calculation or a textbook result
+- medium: known results that must be combined or applied with care
+- high: research-level work — an open or unsolved problem, a new proof, or a
+  claim the literature does not settle
+Critical stays for harm, as above.
 
 Always include {profile.role_that_checks_work()} for high/critical risk.
 Always include {profile.role_that_holds_system_view()} for multi-domain requests.

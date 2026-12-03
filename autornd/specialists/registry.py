@@ -54,6 +54,10 @@ def _role_tier_problem(tier: str) -> str:
 
     if tier == "independent":
         return ""
+    if tier == "premium":
+        # Falls back to the architecture model, by design (get_model), not to
+        # the engineering one: nothing silent to warn about.
+        return ""
     if tier not in PINNABLE_TIERS:
         return f"is not a tier (the tiers are {', '.join(PINNABLE_TIERS)})"
     if tier != "judge" and not tier_model(tier, getattr(settings, f"model_{tier}", "")):
