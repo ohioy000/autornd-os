@@ -211,8 +211,11 @@ class TestTheWatchdog:
         assert full.watchdog.fired is False
         # The decision notes come after the cut, with the time spent: they
         # are refused before they start, and the run still completes.
+        # The compute check (owner's ruling, 2026-12-03) is an advisory note-taker
+        # too, and is refused the same way.
         assert [(c["node"], c["rule"]) for c in full.watchdog.advisory_cuts] == [
-            ("recompute", "cancelled"), ("answer_switches", "not_started")]
+            ("recompute", "cancelled"), ("compute_check", "not_started"),
+            ("answer_switches", "not_started")]
         assert full.outputs["answer_switches"]["skipped"] is True
         assert full.watchdog.advisory_cuts[0]["billing"] == ABANDONED_CALL_BILLING
 
@@ -354,8 +357,8 @@ class TestUnchangedElsewhere:
             _spec(advisory="yes")
 
     def test_only_the_note_takers_are_advisory_in_the_shipped_workflows(self):
-        """The recompute, and since 2026-11-13 the decision notes: both
-        record a note and neither may change a run's status."""
+        """The recompute, since 2026-11-13 the decision notes, and since 2026-12-03
+        the compute check: each records a note and none may change a run's status."""
         from pathlib import Path
 
         marked = sorted(
@@ -363,6 +366,7 @@ class TestUnchangedElsewhere:
             for path in Path("workflows").glob("*.yaml")
             for node in load(path).nodes if node.advisory)
         assert marked == [("answer-and-recompute", "answer_switches"),
+                          ("answer-and-recompute", "compute_check"),
                           ("answer-and-recompute", "recompute"),
                           ("answer-and-recompute", "request_switches")]
 

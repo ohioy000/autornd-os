@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 from enum import Enum
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -422,6 +422,24 @@ class RecomputeVerdict(BaseModel):
         if value is None:
             return []
         return value
+
+
+class ComputeCheckVerdict(BaseModel):
+    """The compute check's record (owner's ruling, 2026-12-03; engine/compute_check.py).
+
+    `outcome` is read off the program's exit status, never its words: "held" (0),
+    "failed" (1), "untestable" (2), or "error" for anything else, a timeout or a
+    program that could not be run. Empty when the check was skipped, and `reason`
+    says why. The delivery reads only `outcome == "failed"`, as a caution.
+    """
+
+    skipped: bool
+    reason: str = ""
+    outcome: Literal["", "held", "failed", "untestable", "error"] = ""
+    exit_code: int | None = None
+    claims: list[str] = Field(default_factory=list)
+    script: str = ""
+    output: str = ""
 
 
 class ImplementVerdict(BaseModel):

@@ -63,7 +63,11 @@ RETIRED = {
         "research, context and rerank calls are all metered (§6.7)",
     "equivalence reference for the graph":
         "the hardcoded sequencer is gone; the file is the API's entry point",
-    "16 nodes": "the flagship has 21",
+    # Narrowed 2026-12-03: the bare "16 nodes" blocked a true claim once
+    # answer-and-recompute gained its compute_check node and had 16. The retired
+    # claim was the flagship's, in these two spellings (commit b4b6906).
+    "pipeline, 16 nodes": "the flagship has 21",
+    "pipeline (16 nodes)": "the flagship has 21",
     "501/501": "the suite is far past this; derive it",
 }
 

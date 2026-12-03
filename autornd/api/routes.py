@@ -870,6 +870,15 @@ def _gaps(verdicts: list[tuple[str, Any]], request: str) -> list[str]:
     if results and words < MIN_ANSWER_WORDS:
         out.append(f"The text of this answer is only {words} word{'' if words == 1 else 's'} "
                    f"long, so it may not state the results listed for it.")
+    # Owner's ruling, 2026-12-03: a compute check whose program found a claim false
+    # (its exit status, never its words) is a caution, never a block.
+    check = next((v for name, v in reversed(verdicts)
+                  if name == "compute_check" and isinstance(v, dict)), None)
+    if check and check.get("outcome") == "failed":
+        tested = "; ".join(str(c) for c in check.get("claims") or [])
+        out.append("A program written by a second model to test this answer's claims found "
+                   "one false" + (f". It tested: {tested}" if tested else "")
+                   + ". Its output is in the run's compute_check record.")
     return out
 
 

@@ -95,6 +95,10 @@ SITE_FUNCTIONS = frozenset({
     "run_review", "run_doublecheck", "run_escalation_autopsy",
     "expand_queries", "rerank_chunks", "synthesize_briefing",
     "analyze_request", "_name_documents", "_read_chunk", "name_terms",
+    # The compute check (owner's ruling, 2026-12-03): a fixed prompt, no
+    # specialist framing, so it is not part of the engineering-leak capture
+    # below; only counted here so the call-site inventory stays complete.
+    "run_compute_check",
 })
 
 # The specialist each seat is given. ENGINEERING_SEATS are the ones the golden

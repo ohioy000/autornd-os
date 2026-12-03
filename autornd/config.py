@@ -27,7 +27,7 @@ RETIRED_SETTINGS = frozenset({
 # out for itself. Pin premium or architecture instead.
 PINNABLE_TIERS = (
     "triage", "engineering", "architecture", "escalation", "research", "search",
-    "ranker", "premium", "judge", "recompute", "reader", "decision",
+    "ranker", "premium", "judge", "recompute", "reader", "decision", "check",
 )
 
 
@@ -151,6 +151,19 @@ class Settings(BaseSettings):
     # words alone, as it always did. It reads and copies; it never summarises,
     # and every stretch it returns is put through the same quote check.
     model_reader: str = ""
+    # The check tier (owner's ruling, 2026-12-03): a second model writes a
+    # program that tests a mathematics answer's claims, from the question and
+    # the answer, and the harness runs it with no network (engine/compute_check.py).
+    # Optional: unset, the check node skips and records why.
+    model_check: str = ""
+    # The check runs model-written code on this machine, so it is off until the
+    # owner turns it on here (G-3), whatever model is set.
+    compute_check_enabled: bool = False
+    # The longest the check's program may run, in seconds, and the most memory
+    # it may hold, in megabytes. Chosen, not measured: an exact count of a
+    # finite structure at the sizes a question names, not a search.
+    compute_check_seconds: int = 120
+    compute_check_memory_mb: int = 2048
     # The decision tier: a decision model, which returns typed answers with
     # probabilities and no text, asked a few narrow questions about a
     # finished answer and recorded as notes. Nothing routes on them (owner,
@@ -440,7 +453,7 @@ class Settings(BaseSettings):
     @field_validator(
         "model_triage", "model_engineering", "model_architecture",
         "model_escalation", "model_research", "model_ranker", "model_search",
-        "model_judge", "model_reader",
+        "model_judge", "model_reader", "model_check",
     )
     @classmethod
     def validate_model_id(cls, v: str) -> str:
@@ -520,6 +533,8 @@ _OPTIONAL_TIERS = {
                        "— the node skips when unset",
     "model_reader": "fast readers of a lookup's long pages, in parallel, copying "
                     "back the words that bear on the question — off when unset",
+    "model_check": "writes a program that tests a mathematics answer's claims, run "
+                   "with no network when COMPUTE_CHECK_ENABLED is set — the node skips when unset",
     "model_decision": "a decision model's narrow notes on a finished answer "
                       "— recorded, never routed on; the node skips when unset",
 }
