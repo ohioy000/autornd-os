@@ -216,6 +216,17 @@ nodes:
   # decided without this node; with no decision tier it skips.
   # same_meaning is first: a request asks at most MAX_QUESTIONS, and
   # its few items must not be the ones cut.
+  # Owner's ruling, 2026-12-03: for a mathematics answer, a model on the check
+  # tier writes a program from the question and the answer that tests its
+  # claims, and it runs with no network. Off unless COMPUTE_CHECK_ENABLED and
+  # MODEL_CHECK are set; a failed claim is a caution on the delivery, never a block.
+  - id: compute_check
+    kind: ai
+    tier: check
+    prompt: compute_check
+    schema: ComputeCheckVerdict
+    advisory: true
+    depends_on: [answer_end_gate]
   - id: answer_switches
     kind: ai
     tier: decision

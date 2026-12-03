@@ -1,0 +1,193 @@
+"""The compute check: a second model tests a mathematics answer by computation.
+
+Owner's ruling, 2026-12-03. Run 11's answer to a hard question carried a misread definition that its
+own reasoning and three recompute samples agreed with, and a short program at the next size up showed
+at once. So for a mathematics answer a model on the check tier writes a program from the question and
+the answer, building every object from the question's own definitions, and the harness runs it.
+
+The program runs with shell privilege and no network: in a new network namespace with only a loopback
+(``unshare -rn``), in a fresh temporary folder that is its working and home directory, with a
+minimal environment, and under a time, memory, file-size and process cap. Where the namespace cannot
+be made the program is not run at all; the check records why. It is off unless the owner sets
+COMPUTE_CHECK_ENABLED (G-3), since it runs model-written code on the server.
+
+The outcome is the program's exit status, never its printed words (hard rule 2): 0 every claim held,
+1 a claim failed, 2 nothing could be tested. A failed claim is a caution on the delivery; nothing
+blocks or routes on it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import resource
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+from pydantic import BaseModel, Field
+
+from autornd.config import settings
+
+logger = logging.getLogger(__name__)
+
+# The exit statuses the program is told to use. Anything else, a timeout or a
+# crash, is "error": the check could not say.
+EXIT_HELD, EXIT_FAILED, EXIT_UNTESTABLE = 0, 1, 2
+# How much of the program's output the record keeps.
+OUTPUT_CHARS = 4000
+# The most processes the program may add. Enough for a shell that runs an
+# interpreter; not enough for a fork bomb to take the machine. The kernel counts
+# the cap against every thread the user already owns (hundreds when this was set,
+# 2026-12-03, and a cap of 64 alone stopped the shell from starting python), so
+# the cap is what the user owns now plus this many.
+MAX_PROCESSES = 64
+# The largest file it may write, in megabytes.
+MAX_FILE_MB = 64
+
+CHECK_PROMPT = """\
+You test a mathematical answer by computation. Below are a question and an answer to it.
+
+Write one bash script that tests the answer's checkable claims: its stated values, formulas and \
+constructions, at the sizes the question names and at least one size beyond the smallest. Build \
+every object from the QUESTION's own definitions, written out in code, never from the answer's \
+restatement of them: an answer can misread a definition, and a test built from its reading would \
+agree with it. Then compute what the answer claims and compare.
+
+The script runs with bash, python3 and the standard library only, with no network, in an empty \
+folder, for at most {seconds} seconds. Print what you test and what you find. End with exit status \
+0 if every claim you tested held, 1 if any claim failed, 2 if nothing could be tested.
+
+Reply with JSON only:
+{{"claims": ["<each claim tested, in a few words>"], "script": "<the bash script>"}}
+
+QUESTION:
+{question}
+
+ANSWER:
+{answer}"""
+
+
+class CheckProgram(BaseModel):
+    """What the check model returns: the claims it tests and the script that tests them."""
+
+    claims: list[str] = Field(default_factory=list)
+    script: str
+
+
+@dataclass
+class Ran:
+    """What running the program came to."""
+
+    outcome: str            # "held", "failed", "untestable", "error"
+    exit_code: int | None
+    output: str
+    note: str = ""
+
+
+_isolation: bool | None = None
+
+
+def isolation_available() -> bool:
+    """Can a program be run with no network here? Only then is one run.
+
+    Tried once and remembered: the command can be present and the namespace still
+    refused, as where unprivileged user namespaces are switched off."""
+    global _isolation
+    if _isolation is None:
+        _isolation = False
+        if shutil.which("unshare") and shutil.which("bash"):
+            try:
+                _isolation = subprocess.run(
+                    ["unshare", "-rn", "true"], capture_output=True, timeout=10).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                _isolation = False
+    return _isolation
+
+
+def _processes_owned() -> int:
+    """How many tasks this user owns now, read from /proc.
+
+    Threads, not processes: the kernel counts every thread against the cap, and
+    a count of processes alone left python unable to start (2026-12-03)."""
+    uid, count = os.getuid(), 0
+    for entry in os.scandir("/proc"):
+        if entry.name.isdigit():
+            try:
+                if entry.stat().st_uid == uid:
+                    count += len(os.listdir(f"/proc/{entry.name}/task"))
+            except OSError:
+                pass
+    return count
+
+
+def _limits(seconds: int, memory_mb: int):
+    """The caps, applied in the child before it runs the program."""
+    processes = _processes_owned() + MAX_PROCESSES
+
+    def apply() -> None:
+        resource.setrlimit(resource.RLIMIT_CPU, (seconds, seconds))
+        memory = memory_mb * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
+        size = MAX_FILE_MB * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_FSIZE, (size, size))
+        resource.setrlimit(resource.RLIMIT_NPROC, (processes, processes))
+        os.setsid()
+    return apply
+
+
+async def run_isolated(script: str, seconds: int | None = None,
+                       memory_mb: int | None = None) -> Ran:
+    """Run a bash script with no network, in a fresh folder, under the caps."""
+    seconds = seconds or settings.compute_check_seconds
+    memory_mb = memory_mb or settings.compute_check_memory_mb
+    if not isolation_available():
+        return Ran("error", None, "", "no network namespace can be made here, so nothing was run")
+    with tempfile.TemporaryDirectory(prefix="autornd-check-") as folder:
+        path = Path(folder) / "check.sh"
+        path.write_text(script, encoding="utf-8")
+        env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": folder, "TMPDIR": folder,
+               "LANG": "C.UTF-8"}
+        proc = await asyncio.create_subprocess_exec(
+            "unshare", "-rn", "bash", str(path),
+            cwd=folder, env=env, stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+            preexec_fn=_limits(seconds, memory_mb))
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), timeout=seconds + 10)
+        except asyncio.TimeoutError:
+            try:
+                os.killpg(proc.pid, 9)
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+            return Ran("error", None, "", f"stopped after {seconds} seconds")
+    output = out.decode("utf-8", errors="replace")[-OUTPUT_CHARS:]
+    code = proc.returncode
+    outcome = {EXIT_HELD: "held", EXIT_FAILED: "failed",
+               EXIT_UNTESTABLE: "untestable"}.get(code, "error")
+    return Ran(outcome, code, output,
+               "" if outcome != "error" else f"the program ended with status {code}")
+
+
+async def run_compute_check(client, question: str, answer: str) -> tuple[dict, list]:
+    """Ask the check model for a program, run it, and return the verdict and the response."""
+    data, response = await client.chat_json(
+        function="check",
+        system_prompt="You write programs that test mathematical claims. Reply with JSON only.",
+        user_message=CHECK_PROMPT.format(question=question, answer=answer,
+                                         seconds=settings.compute_check_seconds),
+        schema=CheckProgram,
+        temperature=0.0,
+    )
+    program = CheckProgram.model_validate(data)
+    ran = await run_isolated(program.script)
+    logger.info("Compute check: %s (exit %s)", ran.outcome, ran.exit_code)
+    return {
+        "skipped": False, "reason": ran.note,
+        "outcome": ran.outcome, "exit_code": ran.exit_code,
+        "claims": program.claims, "script": program.script, "output": ran.output,
+    }, [response]

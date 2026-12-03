@@ -528,6 +528,9 @@ class OpenRouterClient:
         # The reader tier (owner's ruling, 2026-11-20): same contract; a
         # lookup reads its long pages with it only when it is set.
         **({"reader": settings.model_reader} if settings.model_reader else {}),
+        # The check tier (owner's ruling, 2026-12-03): same contract; the
+        # compute check runs only when it is set.
+        **({"check": settings.model_check} if settings.model_check else {}),
     }
 
     def __init__(self, api_key: str | None = None, base_url: str | None = None):
@@ -1123,6 +1126,15 @@ class OpenRouterClient:
         if not candidate or candidate == tier_model("engineering", settings.model_engineering):
             return None
         return candidate
+
+    def check_model(self) -> str | None:
+        """The check tier's model, or None when it is not configured.
+
+        No fallback, as recompute_model has none: a check written by the model
+        that wrote the answer is not the second reading the owner ruled for
+        (2026-12-03). A pin on this tier for the active profile turns it on.
+        """
+        return tier_model("check", self.FUNCTION_MODELS.get("check"))
 
     def recompute_model(self) -> str | None:
         """The recompute tier's model, or None when it is not configured.
@@ -1918,6 +1930,7 @@ async def check_models() -> dict[str, dict]:
         ("recompute", settings.model_recompute),
         ("decision", settings.model_decision),
         ("reader", settings.model_reader),
+        ("check", settings.model_check),
     ):
         if model_id:
             configured[tier] = model_id
@@ -2072,4 +2085,7 @@ def rebuild_function_models() -> None:
         # The reader tier (owner's ruling, 2026-11-20): same contract; a
         # lookup reads its long pages with it only when it is set.
         **({"reader": settings.model_reader} if settings.model_reader else {}),
+        # The check tier (owner's ruling, 2026-12-03): same contract; the
+        # compute check runs only when it is set.
+        **({"check": settings.model_check} if settings.model_check else {}),
     }

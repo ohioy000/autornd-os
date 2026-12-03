@@ -83,7 +83,7 @@ class TestTheLineIsReadAsWrittenOrRefusedByName:
     def test_every_tier_a_setting_names_is_pinnable_and_no_other_is(self):
         """A new tier setting that no profile can pin is a seat the overlay misses."""
         named = {f.removeprefix("model_") for f in Settings.model_fields if f.startswith("model_")}
-        assert len(named) == 12, "the tiers a setting names were not found; the guard read nothing"
+        assert len(named) == 13, "the tiers a setting names were not found; the guard read nothing"
         assert set(PINNABLE_TIERS) == named
         assert "independent" not in PINNABLE_TIERS
 

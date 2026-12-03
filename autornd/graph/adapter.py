@@ -1215,6 +1215,33 @@ class PhaseRunner:
             asked, dict) else None
         return route == YES
 
+    async def _phase_compute_check(self, node: Node, state: ExecutionState):
+        """The compute check (owner's ruling, 2026-12-03): a model on the check
+        tier writes a program that tests a mathematics answer's claims, from the
+        question and the full answer, and it runs with no network
+        (engine/compute_check.py). Skipped, with the reason recorded, unless the
+        owner turned it on, a check model is set, and triage named mathematics.
+        A failed claim is a caution on the delivery; nothing routes on it.
+        """
+        from autornd.engine.compute_check import run_compute_check
+        from autornd.models.verdicts import ComputeCheckVerdict, domain_key
+
+        def skip(reason: str):
+            return ComputeCheckVerdict(skipped=True, reason=reason).model_dump(), []
+
+        if not settings.compute_check_enabled:
+            return skip("the compute check is off (COMPUTE_CHECK_ENABLED)")
+        if self.client.check_model() is None:
+            return skip("no model configured for the check tier")
+        if "mathematics" not in {domain_key(d) for d in self._triage(state).domains or []}:
+            return skip("triage named no mathematics domain")
+        implement = state.outputs.get("implement")
+        answer = getattr(implement, "summary", "") or ""
+        if not answer.strip():
+            return skip("the answer has no text to test")
+        verdict, responses = await run_compute_check(self.client, state.request, answer)
+        return ComputeCheckVerdict.model_validate(verdict).model_dump(), responses
+
     async def _phase_recompute(self, node: Node, state: ExecutionState):
         """The recompute node (Ruling D53): blind recomputation.
 

@@ -2,7 +2,7 @@
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-2847%20passing-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-2863%20passing-brightgreen.svg)](#testing)
 
 **A harness that lets low-cost models answer precise expert questions, shows what each answer rested on, and says honestly what it checked.**
 
@@ -215,6 +215,7 @@ Each step is routed to a tier named by its job. You set one model per tier.
 | **Recompute** | the three blind samples of the recompute vote. They run only when the decision tier is set as well and the `needs_calculation` switch routes yes. Otherwise the step records a skip, and the vote reads a skip as skipped, never as passed |
 | **Reader** | small, fast models that read the long pages a lookup fetched, many stretches at once, and copy back the words that bear on the question. Each copied passage is checked against the page and dropped if it is not there; nothing is summarised. Empty, a lookup hands on the stretches chosen by shared words alone |
 | **Decision** | a decision model, which returns typed answers with probabilities and no text. It answers the decision switches. Empty, no switch is asked and the recompute step never runs |
+| **Check** | for a mathematics answer in `answer-and-recompute`, writes a program from the question and the answer that tests the answer's claims; the harness runs it with no network, in a temporary folder, under a time and memory cap. It runs only when `COMPUTE_CHECK_ENABLED` is set as well, since it runs model-written code on the server. A program that finds a claim false puts a caution on the delivery; it never blocks. Empty, the step records a skip |
 
 So `MODEL_DECISION` alone turns on the switches, and `MODEL_DECISION` with `MODEL_RECOMPUTE` turns on the recompute vote for calculations. The decision tier needs a model served on the provider's decisions route, not a chat model.
 

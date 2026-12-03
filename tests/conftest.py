@@ -59,6 +59,7 @@ PLACEHOLDERS: dict[str, str] = {
     "MODEL_RECOMPUTE": "",
     "MODEL_READER": "",
     "MODEL_DECISION": "",
+    "MODEL_CHECK": "",
     # everything else — the declared defaults
     "DATABASE_URL": "sqlite+aiosqlite:///./autornd.db",
     "API_HOST": "127.0.0.1",
@@ -77,6 +78,9 @@ PLACEHOLDERS: dict[str, str] = {
     "LOOKUP_AVOID_UNREADABLE": "true",
     "ESCALATION_RECOVERY_ATTEMPTS": "3",
     "RUN_TIME_BUDGET_SECONDS": "1800",
+    "COMPUTE_CHECK_ENABLED": "false",
+    "COMPUTE_CHECK_SECONDS": "120",
+    "COMPUTE_CHECK_MEMORY_MB": "2048",
     "RUN_SPEND_CEILING_USD": "0.50",
     "MAX_CONCURRENT_RUNS": "2",
     "ALLOW_UNAUTHENTICATED_REMOTE": "false",
