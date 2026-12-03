@@ -577,13 +577,18 @@ class PhaseRunner:
         from autornd.routing.openrouter import PremiumLimitNeeded
         from autornd.specialists.registry import get_specialist
 
-        needs = getattr(self.client, "needs_premium_limit", None)
-        if not callable(needs) or not needs():
+        if not any(get_specialist(role).router_function == "premium"
+                   for role in verdict.specialists or []):
             return
-        if any(get_specialist(role).router_function == "premium"
-               for role in verdict.specialists or []):
+        needs = getattr(self.client, "needs_premium_limit", None)
+        if callable(needs) and needs():
             model = self.client.get_model("premium")
             raise PremiumLimitNeeded(model, self.client._estimate_cost(model, 0, 1))
+        if getattr(self.client, "premium_limit", None) is not None:
+            # A premium run with a limit reads wide (owner's ruling, 2026-12-03),
+            # for this run's own task only (knowledge/research.py).
+            from autornd.knowledge.research import wide_reading
+            wide_reading.set(True)
 
     async def _phase_asks(self, node: Node, state: ExecutionState):
         """The asks node (Ruling D51 (1)): what the request

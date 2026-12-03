@@ -30,6 +30,7 @@ against 144 of 144 (docs/reviews/2026-11-16-misleading-set-run.md).
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import math
 import re
@@ -225,6 +226,32 @@ DOCUMENT_WHOLE_CHARS = 4000
 DOCUMENT_EXCERPT_CHARS = 1200
 DOCUMENT_EXCERPTS = 3
 MAX_DOCUMENTS = 6
+
+# A run whose triage sent it to a premium role, with a premium limit set, reads
+# more (owner's ruling, 2026-12-03: "way more context" for the hard problems, in
+# a budgeted fashion). Twice the pages, each whole up to eight times as long, and
+# four times the excerpts of a longer one. Chosen, not measured. The worst case
+# is twelve pages of 32,000 characters, about 100,000 tokens of grounding: at the
+# premium model's prompt rate of 2026-12-03 about a seventh of a dollar a call,
+# inside a limit of a dollar or more, and the spend guard bounds it either way.
+PREMIUM_READING = {"pages": 2, "whole": 8, "excerpts": 4}
+# Set for the run's own task by the triage phase (graph/adapter.py), so two runs
+# at once each read at their own width.
+wide_reading: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "wide_reading", default=False)
+
+
+def _reading(name: str, base: int) -> int:
+    """`base`, scaled by PREMIUM_READING[name] when the run reads wide."""
+    return base * PREMIUM_READING[name] if wide_reading.get() else base
+
+
+def _max_documents() -> int:
+    return _reading("pages", MAX_DOCUMENTS)
+
+
+def _whole_chars() -> int:
+    return _reading("whole", DOCUMENT_WHOLE_CHARS)
 
 # The reader tier (owner's ruling, 2026-11-20). A page too long to hand on whole
 # is cut into the READER_CHUNKS stretches that share the most words with the
@@ -647,13 +674,15 @@ def _bundle(asked: list[str]) -> str:
 
 
 def _excerpts(text: str, terms: set[str], size: int = DOCUMENT_EXCERPT_CHARS,
-              count: int = DOCUMENT_EXCERPTS) -> list[str]:
+              count: int | None = None) -> list[str]:
     """The stretches of a page to hand on, each in the page's own words.
 
     `size` and `count` are the stretch length and how many; the defaults are
     what a lookup hands on, and the reader tier asks for longer ones.
     """
-    if len(text) <= DOCUMENT_WHOLE_CHARS:
+    if count is None:
+        count = _reading("excerpts", DOCUMENT_EXCERPTS)
+    if len(text) <= _whole_chars():
         return [text.strip()] if text.strip() else []
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     words = [set(_TERM.findall(line.casefold())) for line in lines]
@@ -705,7 +734,7 @@ async def _name_documents(client, request: str, question: str,
             system_prompt=("You find the primary sources a question is "
                            "answered in. You do not answer from memory."),
             user_message=DOCUMENTS_PROMPT.format(
-                request=request, question=question, limit=MAX_DOCUMENTS)
+                request=request, question=question, limit=_max_documents())
             + _avoid_clause(),
             temperature=0.0,
             max_tokens=max_tokens or settings.search_max_tokens,
@@ -793,7 +822,7 @@ async def _read_with_readers(client, question: str, pages: dict[str, str],
     """
     jobs: list[tuple[str, str]] = []
     for url, text in pages.items():
-        if len(text) <= DOCUMENT_WHOLE_CHARS:
+        if len(text) <= _whole_chars():
             continue  # handed on whole already; nothing to pick
         for chunk in _excerpts(text, terms, READER_CHUNK_CHARS, READER_CHUNKS):
             jobs.append((url, chunk))
@@ -839,7 +868,7 @@ async def _read_documents(near: dict[str, str], terms: set[str],
     """
     urls = [u for u in near
             if not (settings.lookup_avoid_unreadable
-                     and _site(u) in _current_unreadable())][:MAX_DOCUMENTS]
+                     and _site(u) in _current_unreadable())][:_max_documents()]
     pages = await asyncio.gather(*(fetch_source(u) for u in urls))
     quotes: list[Quote] = []
     documents: list[dict] = []
