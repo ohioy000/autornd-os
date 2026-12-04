@@ -1059,6 +1059,12 @@ Original request:
     lead_data, lead_resp = await lead.run(
         client, implement_prompt, schema=ImplementVerdict,
         max_tokens=max_tokens or settings.plan_max_tokens,
+        # p3-t5 (run 21, 2026-12-03): the premium lead burned its budget on
+        # three attempts (131,072, 3,278 then 108,009 completion tokens, '$1.25')
+        # without writing an answer, two cut at length and one at a provider
+        # error. Owner's instruction: keep the provider, ask for the model's
+        # top reasoning effort instead.
+        reasoning={"effort": "high"} if lead.router_function == "premium" else None,
     )
     responses.append(lead_resp)
     lead_data["iteration"] = iteration

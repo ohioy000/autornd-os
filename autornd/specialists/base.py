@@ -25,6 +25,7 @@ class Specialist:
         max_tokens: int = 16384,
         schema: type | None = None,
         function: str | None = None,
+        reasoning: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], ModelResponse]:
         # Ruling D35: the graph resolves which tier serves a node (node.tier,
         # honouring tier_when); the specialist only names its default. An
@@ -37,4 +38,5 @@ class Specialist:
             temperature=temperature,
             max_tokens=max_tokens,
             schema=schema,
+            reasoning=reasoning,
         )
