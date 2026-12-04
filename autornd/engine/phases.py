@@ -866,6 +866,7 @@ async def run_implement(
     asks: list[Any] | None = None,
     results: bool = False,
     proven: list[int] | None = None,
+    earlier_attempts: str = "",
 ) -> tuple[ImplementVerdict, list[ModelResponse]]:
     from autornd.profiles import framing, get_profile
     f = framing()
@@ -1045,6 +1046,10 @@ Original request:
     lead, reviewers = select_lead(specialists, primary_domain)
     if lead.router_function == "premium":
         implement_prompt += PREMIUM_WORK_NOTE
+    # Owner's ruling, 2026-12-04: a rerun that asked is shown the earlier answers
+    # to this exact request as JSON (engine/run_memory.py). Empty otherwise, so
+    # every other prompt is byte-identical to what it was.
+    implement_prompt += earlier_attempts
 
     # Step 1: Lead implements.
     #

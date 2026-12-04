@@ -237,7 +237,7 @@ class TestTheApiAnswersWhatItCannotServeWithAFourHundred:
             def __init__(self, client, session):
                 pass
 
-            async def execute(self, request, workflow=None, workflow_file=None):
+            async def execute(self, request, workflow=None, workflow_file=None, **_):
                 return workflow
         monkeypatch.setattr(routes, "WorkflowEngine", Engine)
         resp = await api_client.post("/api/workflows/sync", json={"request": "Size a 12 V fuse for a 4 A load."})

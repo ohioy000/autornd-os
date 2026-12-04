@@ -105,8 +105,12 @@ class PhaseRunner:
         client: OpenRouterClient,
         on_phase: Callable[..., Any] | None = None,
         executor: Any | None = None,
+        earlier_attempts: str = "",
     ) -> None:
         self.client = client
+        # Owner's ruling, 2026-12-04: the earlier attempts at this exact request,
+        # as JSON, when the caller asked to build on them (engine/run_memory.py).
+        self.earlier_attempts = earlier_attempts
         # The run's decision switches: asked through this client, their
         # records kept here until a phase record takes them.
         self.switchboard = Switchboard(client)
@@ -819,6 +823,7 @@ class PhaseRunner:
                 # absence for, which exist only where the context node opted in. The prompt offers
                 # "none stated" for these asks and for no other.
                 proven=self._proven_asks(state),
+                earlier_attempts=self.earlier_attempts,
             )
 
         verdict, latest = await write_answer()

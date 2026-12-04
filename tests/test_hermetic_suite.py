@@ -31,7 +31,7 @@ from autornd.config import Settings, settings
 SUITE_CHOSEN = {
     "model_triage", "model_engineering", "model_architecture",
     "model_escalation", "model_research", "model_search",
-    "chromadb_path", "autornd_profile",
+    "chromadb_path", "run_memory_dir", "autornd_profile",
     # The suite describes the full team, the workflow with every phase;
     # the shipped default is answer-and-recompute (owner, 2026-11-12).
     "autornd_workflow",
@@ -45,10 +45,10 @@ _PROBE = (
     "import json; "
     "import tests.conftest as c; "
     "from autornd.config import settings; "
-    # RUNTIME_MUTABLE's stringified set is unordered, and chromadb_path is a
-    # fresh temp directory per process — both differ run to run by design.
+    # RUNTIME_MUTABLE's stringified set is unordered, and chromadb_path and run_memory_dir are
+    # fresh temp directories per process — both differ run to run by design.
     "print(json.dumps({k: v for k, v in settings.model_dump().items() "
-    "if k not in ('RUNTIME_MUTABLE', 'chromadb_path')}, default=str))"
+    "if k not in ('RUNTIME_MUTABLE', 'chromadb_path', 'run_memory_dir')}, default=str))"
 )
 
 

@@ -32,6 +32,9 @@ os.environ["AUTORND_TESTING"] = "1"
 import tempfile
 
 _CHROMA_TMP = tempfile.mkdtemp(prefix="autornd-tests-chroma-")
+# Run memory writes answers to disk (engine/run_memory.py); the suite writes them here,
+# never into the repo's docs/ folder.
+_MEMORY_TMP = tempfile.mkdtemp(prefix="autornd-tests-memory-")
 
 PLACEHOLDERS: dict[str, str] = {
     # credentials and transport — empty, and nothing can fill them here
@@ -78,6 +81,8 @@ PLACEHOLDERS: dict[str, str] = {
     "LOOKUP_AVOID_UNREADABLE": "true",
     "ESCALATION_RECOVERY_ATTEMPTS": "3",
     "RUN_TIME_BUDGET_SECONDS": "1800",
+    "RUN_MEMORY_ENABLED": "true",
+    "RUN_MEMORY_DIR": _MEMORY_TMP,
     "COMPUTE_CHECK_ENABLED": "false",
     "COMPUTE_CHECK_SECONDS": "120",
     "COMPUTE_CHECK_MEMORY_MB": "2048",
