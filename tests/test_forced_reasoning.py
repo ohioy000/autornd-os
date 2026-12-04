@@ -76,3 +76,50 @@ class TestForcedReasoning:
                              red_cause=None, iteration=2, summary="work")
         assert v.summary == "work" and v.green is True
         assert not hasattr(v, "reasoning")
+
+
+@pytest.mark.asyncio
+class TestThePremiumLeadAsksForHighEffort:
+    """p3-t5 (run 21, 2026-12-03): the premium lead burned 131,072, then 3,278,
+    then 108,009 completion tokens across three attempts and never wrote an
+    answer, '$1.25' spent. Owner's instruction: keep the provider pin, ask for
+    the model's top reasoning effort."""
+
+    def _premium_specialist(self) -> Specialist:
+        return Specialist(
+            role=SpecialistRole.SYSTEMS_ARCHITECT, name="Applied Mathematician",
+            domain="mathematics", system_prompt="You are a test specialist.",
+            router_function="premium",
+        )
+
+    async def test_a_premium_lead_is_asked_for_high_effort(self):
+        kw_seen: list[dict] = []
+
+        client = OpenRouterClient(api_key="test")
+        impl = {"reasoning": "delta analysis", "done": True, "green": True,
+                "red_cause": None, "iteration": 1, "summary": "the work"}
+
+        async def _cap(function, system_prompt, user_message, **kw):
+            kw_seen.append(kw)
+            return impl, make_mock_response(impl)
+
+        client.chat_json = AsyncMock(side_effect=_cap)
+
+        await run_implement(client, "Prove it", _plan(), [self._premium_specialist()],
+                            iteration=1)
+        assert kw_seen[0]["reasoning"] == {"effort": "high"}
+
+    async def test_a_non_premium_lead_asks_for_nothing(self):
+        prompts: list[str] = []
+        kw_seen: list[dict] = []
+
+        client = _client(prompts)
+        real_chat_json = client.chat_json
+
+        async def _cap(function, system_prompt, user_message, **kw):
+            kw_seen.append(kw)
+            return await real_chat_json(function, system_prompt, user_message, **kw)
+
+        client.chat_json = AsyncMock(side_effect=_cap)
+        await run_implement(client, "Build it", _plan(), [_specialist()], iteration=1)
+        assert kw_seen[0]["reasoning"] is None
