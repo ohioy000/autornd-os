@@ -1068,8 +1068,11 @@ Original request:
         # three attempts (131,072, 3,278 then 108,009 completion tokens, '$1.25')
         # without writing an answer, two cut at length and one at a provider
         # error. Owner's instruction: keep the provider, ask for the model's
-        # top reasoning effort instead.
-        reasoning={"effort": "high"} if lead.router_function == "premium" else None,
+        # top reasoning effort instead. The owner said max on 2026-12-04 and
+        # "high" was not it: the provider's top setting is "xhigh" (a capped
+        # probe on 2026-12-04 showed the serving accepts both "xhigh" and
+        # "max", with a long output cap, so the documented name is used).
+        reasoning={"effort": "xhigh"} if lead.router_function == "premium" else None,
     )
     responses.append(lead_resp)
     lead_data["iteration"] = iteration
