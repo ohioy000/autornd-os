@@ -79,7 +79,7 @@ class TestForcedReasoning:
 
 
 @pytest.mark.asyncio
-class TestThePremiumLeadAsksForHighEffort:
+class TestThePremiumLeadAsksForTheTopEffort:
     """p3-t5 (run 21, 2026-12-03): the premium lead burned 131,072, then 3,278,
     then 108,009 completion tokens across three attempts and never wrote an
     answer, '$1.25' spent. Owner's instruction: keep the provider pin, ask for
@@ -92,7 +92,7 @@ class TestThePremiumLeadAsksForHighEffort:
             router_function="premium",
         )
 
-    async def test_a_premium_lead_is_asked_for_high_effort(self):
+    async def test_a_premium_lead_is_asked_for_the_top_effort(self):
         kw_seen: list[dict] = []
 
         client = OpenRouterClient(api_key="test")
@@ -107,7 +107,7 @@ class TestThePremiumLeadAsksForHighEffort:
 
         await run_implement(client, "Prove it", _plan(), [self._premium_specialist()],
                             iteration=1)
-        assert kw_seen[0]["reasoning"] == {"effort": "high"}
+        assert kw_seen[0]["reasoning"] == {"effort": "xhigh"}
 
     async def test_a_non_premium_lead_asks_for_nothing(self):
         prompts: list[str] = []
