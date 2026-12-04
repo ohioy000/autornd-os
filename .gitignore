@@ -56,3 +56,8 @@ evals/results/
 # and kept out of git.
 ai-native-starter-pack/
 diagrams/
+
+# Run memory (owner, 2026-12-04): the answers of the owner's own test runs, kept
+# beside the repo's docs as if run from a clone, and never committed unless the
+# owner says so (git add -f).
+docs/run-memory/

@@ -210,6 +210,9 @@ class WorkflowRequest(BaseModel):
     # Ruling D55 (1): the name of an offered workflow, as GET
     # /api/workflows/offered lists them. Unset runs the configured default.
     workflow: str | None = None
+    # Owner's ruling, 2026-12-04: show this run the answers earlier runs of this
+    # exact request reached (docs/run-memory, autornd/engine/run_memory.py).
+    build_on_previous: bool = False
 
 
 def _requested_workflow(body: WorkflowRequest) -> tuple[str, str | None]:
@@ -920,7 +923,8 @@ async def submit_workflow(
         await session.commit()
 
         background.add_task(_run_workflow_bg, workflow.id, caller,
-                            body.request, name, path, body.premium_limit_usd)
+                            body.request, name, path, body.premium_limit_usd,
+                            body.build_on_previous)
     except BaseException:
         _run_gate.release(caller, body.request, name)
         raise
@@ -933,7 +937,8 @@ async def submit_workflow(
 
 async def _run_workflow_bg(workflow_id: int, caller: tuple, request_text: str,
                            name: str, path: str | None,
-                           premium_limit: float | None = None):
+                           premium_limit: float | None = None,
+                           build_on_previous: bool = False):
     from autornd.database import async_session
 
     try:
@@ -948,7 +953,8 @@ async def _run_workflow_bg(workflow_id: int, caller: tuple, request_text: str,
                 # The row the caller was handed is the row the run writes —
                 # one submission, one record (ARCH-20261002-109).
                 await engine.execute(workflow.request, workflow=workflow,
-                                     workflow_file=path)
+                                     workflow_file=path,
+                                     build_on_previous=build_on_previous)
             finally:
                 await client.close()
     finally:
@@ -981,7 +987,8 @@ async def submit_workflow_sync(
     engine = WorkflowEngine(client, session)
     try:
         workflow = await engine.execute(body.request, workflow=workflow,
-                                        workflow_file=path)
+                                        workflow_file=path,
+                                        build_on_previous=body.build_on_previous)
     finally:
         await client.close()
         _run_gate.release(caller, body.request, name)

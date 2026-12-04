@@ -2,7 +2,7 @@
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-2866%20passing-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-2884%20passing-brightgreen.svg)](#testing)
 
 **A harness that lets low-cost models answer precise expert questions, shows what each answer rested on, and says honestly what it checked.**
 
@@ -396,6 +396,7 @@ Triage assigns specialists for each run. In the default workflow one lead writes
 - `MAX_CONCURRENT_RUNS` caps the runs in flight in one process. One more is refused with 429. The same request through the same workflow from the same caller, while the first is still running, is refused with 409.
 - `RUN_SPEND_CEILING_USD` bounds one run's spend. A call that would pass it is refused and the run stops with the reason in `error`.
 - `RUN_TIME_BUDGET_SECONDS` bounds one run's time. A run that is running out ends `blocked`.
+- `RUN_MEMORY_ENABLED` and `RUN_MEMORY_DIR` keep every run's answer as JSON under `docs/run-memory/<hash of the request>/run-<id>.json`, even a blocked or partial one. The folder is git-ignored and holds the request's hash, never its text. Submit the exact same request again with `"build_on_previous": true` and the implement step is shown the earlier verdicts (newest three) as drafts to check, not as facts. Without the flag nothing is shown.
 
 **Settings at runtime.** `PUT /api/settings` is for loopback callers only and accepts five settings: `max_iterations` (1 to 20), `escalation_max_tokens`, `escalation_recovery_attempts`, `autornd_profile` and `log_level`. A numeric setting can be lowered below the value the server started with and never raised above it. `POST /api/profiles/{name}` switches the profile, also from loopback only. Everything else is changed in `.env` and needs a restart.
 

@@ -332,6 +332,12 @@ class Settings(BaseSettings):
     # search call takes under about 66 s.
     run_time_budget_seconds: float | None = 1800.0
 
+    # Owner's ruling, 2026-12-04: every run that reaches an answer writes it as
+    # JSON under this folder (autornd/engine/run_memory.py), and a rerun that
+    # asks may build on it. Relative to the repository root, git-ignored.
+    run_memory_enabled: bool = True
+    run_memory_dir: str = "docs/run-memory"
+
     # Ruling D45 (2): the API run's spend ceiling, in USD. Runs measured
     # since 102 cost $0.02 to $0.19 end to end, so 0.50 is several whole runs
     # of headroom and still a bound on an unwatched endpoint. The owner may

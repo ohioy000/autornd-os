@@ -11,6 +11,7 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autornd.config import RENAMED_WORKFLOWS, settings, settings_lookup
+from autornd.engine import run_memory
 from autornd.engine.phases import (
     run_escalation_autopsy, run_implement, run_plan,
     run_plan_feasibility, run_review, run_triage, run_validate,
@@ -125,6 +126,7 @@ class WorkflowEngine:
         workflow: Workflow | None = None,
         user_id: int | None = None,
         workflow_file: str | None = None,
+        build_on_previous: bool = False,
     ) -> Workflow:
         """Run the configured workflow graph, or the one a request named.
 
@@ -187,7 +189,12 @@ class WorkflowEngine:
 
             chain[0] = asyncio.create_task(_write_in_order())
 
-        runner = PhaseRunner(self.client, on_phase=on_phase)
+        # Owner's ruling, 2026-12-04: a rerun that asks is shown the answers
+        # earlier runs of this exact request reached (run_memory.py).
+        earlier = run_memory.note_if_asked(request, build_on_previous)
+        if earlier:
+            logger.info("Workflow %d builds on earlier attempts at this request", workflow.id)
+        runner = PhaseRunner(self.client, on_phase=on_phase, earlier_attempts=earlier)
         path = workflow_file or workflow_path()
         try:
             spec = load_spec(path)
@@ -300,6 +307,7 @@ class WorkflowEngine:
                             self._lost_note()) if p)[:2000]
             workflow.updated_at = datetime.now(timezone.utc)
             await self.session.commit()
+            self._remember(request, workflow, getattr(executor, "state", None))
             return workflow
 
         await self._flush_phases(workflow, pending_saves, chain)
@@ -316,11 +324,26 @@ class WorkflowEngine:
         workflow.updated_at = datetime.now(timezone.utc)
         await self.session.commit()
 
+        self._remember(request, workflow, state)
+
         # Episodic memory was taken out on the owner's word of 2026-11-16.
         # The episode was added after this commit and never committed, so
         # none was ever saved (docs/reviews/2026-11-16-user-path-audit.md),
         # and no phase read one. The run's own row and phases are the record.
         return workflow
+
+    @staticmethod
+    def _remember(request: str, workflow: Workflow, state) -> None:
+        """Keep the run's answer, finished or not, for a rerun (run_memory.py).
+
+        After the row is committed and never able to fail the run: save() logs and
+        drops its own errors, and a run that reached no answer writes nothing.
+        """
+        if state is None:
+            return
+        status = getattr(workflow.status, "value", workflow.status)
+        run_memory.save(request, workflow.id, str(status), workflow.error,
+                        float(workflow.total_cost or 0.0), run_memory.answer_of(state))
 
     @staticmethod
     def _record_candidate(state, runner, on_phase) -> None:
