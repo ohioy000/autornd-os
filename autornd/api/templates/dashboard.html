@@ -347,7 +347,7 @@ function renderResult(w) {
 
   html += '<div class="msg-cost">$' + (w.total_cost || 0).toFixed(4) + ' &middot; ' + (w.iteration || 0) + ' iteration(s)</div>';
 
-  const terminal = ['completed','escalated','blocked'].includes(w.status);
+  const terminal = ['completed','partial','escalated','blocked'].includes(w.status);
   const alreadyChecked = w.phases && w.phases.some(p => p.phase === 'doublecheck');
   if (terminal && hasPremium && !alreadyChecked) {
     html += '<button class="btn-doublecheck" onclick="runDoubleCheck(' + w.id + ', this)">&#x1F4B0; Double Check $$$</button>';

@@ -1404,8 +1404,15 @@ class GraphExecutor:
                     # the candidate is kept and the approved
                     # pointer computed before the run ends.
                     self._close_candidate(state)
+                    # Owner's ruling of 2026-12-05 (three outcomes): an
+                    # answer that is not done but proves a lemma or
+                    # reduction is partial, not blocked. Only an implement
+                    # node asked for `proved` can carry one.
+                    proved = (implement.get("proved")
+                              if isinstance(implement, dict)
+                              else getattr(implement, "proved", None))
                     state.end(
-                        "blocked",
+                        "partial" if proved else "blocked",
                         "the implementation verdict says the work is "
                         "not done (done: false)"
                         + (f" — {summary}" if summary else ""))

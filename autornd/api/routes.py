@@ -268,6 +268,9 @@ class WorkflowDetail(WorkflowSummary):
     # last implement summary, and only when the run completed. A run that
     # ended any other way has no delivered answer; its draft is `candidate`.
     answer: str | None = None
+    # Owner's ruling of 2026-12-05 (three outcomes): beside a delivered answer, the asks it
+    # answered, the asks left open, and the lemmas it proved. None when the answer carries none.
+    outcome: dict | None = None
     # The recompute vote's last record (Ruling D53), a note beside the
     # answer: flagged, unchecked or agreed. None when no vote ran.
     recompute_vote: dict | None = None
@@ -641,6 +644,23 @@ def _settled(verdicts: list[tuple[str, Any]], vote: dict | None,
                 flagged_by_vote=bool(vote.get("flagged")),
                 flagged=bool(vote.get("flagged"))
                 and len(cleared) < len(disagreements))
+
+
+def _outcome(verdicts: list[tuple[str, Any]]) -> dict | None:
+    """Which asks the answer answered, which it left open, and what it proved.
+
+    Owner's ruling of 2026-12-05: "The output lists which asks were answered and which remain
+    open." Read off the last implement verdict's typed fields; None when it asked for neither.
+    """
+    implement = next((v for name, v in reversed(verdicts)
+                      if name == "implement" and isinstance(v, dict)), None)
+    if implement is None or ("answered" not in implement and "proved" not in implement):
+        return None
+    return {
+        "answered": [a for a in implement.get("answered") or [] if isinstance(a, dict)],
+        "open": [b for b in implement.get("blocked_on") or [] if isinstance(b, dict)],
+        "proved": [str(p) for p in implement.get("proved") or []],
+    }
 
 
 def _judged_a_calculation(verdicts: list) -> bool:
@@ -1074,9 +1094,12 @@ def _detail(w: Workflow) -> WorkflowDetail:
                       if p.phase == "candidate"), None)
     verdicts = [(p.phase, json.loads(p.verdict_json)) for p in phases]
     answer = None
-    if w.status.value == "completed":
+    # Owner's ruling of 2026-12-05 (three outcomes): a partial run's answer is delivered too,
+    # labelled by the status and by `outcome`, since what it proves is usable.
+    if w.status.value in ("completed", "partial"):
         answer = next((v.get("summary") for name, v in reversed(verdicts)
                        if name == "implement" and isinstance(v, dict)), None)
+    outcome = _outcome(verdicts) if answer is not None else None
     vote = next((v for name, v in reversed(verdicts)
                  if name == "recompute_vote"), None)
     sources = [v for name, v in verdicts if name == "sources"]
@@ -1097,6 +1120,7 @@ def _detail(w: Workflow) -> WorkflowDetail:
     return WorkflowDetail(
         candidate=candidate,
         answer=answer,
+        outcome=outcome,
         recompute_vote=vote,
         decisions=[dict(record, where=v.get("where") or name)
                    for name, v in verdicts
@@ -1147,7 +1171,7 @@ async def estimate_doublecheck(
         raise HTTPException(404, "Premium model not configured")
 
     workflow = await _load_owned_workflow(workflow_id, request, session)
-    if workflow.status.value not in ("completed", "escalated", "blocked"):
+    if workflow.status.value not in ("completed", "partial", "escalated", "blocked"):
         raise HTTPException(400, "Workflow is still running")
 
     payload_chars = len(workflow.request)
@@ -1176,7 +1200,7 @@ async def run_doublecheck_endpoint(
         raise HTTPException(404, "Premium model not configured")
 
     workflow = await _load_owned_workflow(workflow_id, request, session)
-    if workflow.status.value not in ("completed", "escalated", "blocked"):
+    if workflow.status.value not in ("completed", "partial", "escalated", "blocked"):
         raise HTTPException(400, "Workflow is still running")
 
     impl_data = None

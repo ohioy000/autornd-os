@@ -2,7 +2,7 @@
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-2884%20passing-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-2909%20passing-brightgreen.svg)](#testing)
 
 **A harness that lets low-cost models answer precise expert questions, shows what each answer rested on, and says honestly what it checked.**
 
@@ -20,9 +20,9 @@ A request that names no workflow runs the default, [`workflows/answer-and-recomp
 2. **Asks.** One call on the triage tier quotes what the request asks for. A free check keeps only the quotes that really occur in the request. When none do, the whole request is the one ask.
 3. **Grounding.** The harness retrieves from the documents you ingested and, when a lookup is wanted, reads outside sources itself. See [Research](#research).
 4. **One answer.** One call on the engineering tier, from the request, the asks and the grounding. It states its results as typed values, one for each ask that wants a value or a verdict.
-5. **Two gates.** The run ends `blocked` if the answer says it cannot meet an ask, or if the answer is still cut off mid-sentence after it has been written again three times.
+5. **The gates.** The answer names the asks it answers with a proof or a reproducible computation (`answered`), the asks it cannot meet (`blocked_on`) and the lemmas it proves (`proved`). A run that answers at least one ask goes on, with the rest listed as open. One that answers none ends `partial` if it proved something and `blocked` if not. The run also ends `blocked` if the answer is still cut off mid-sentence after it has been written again three times, and, after the recompute, if the vote disagrees with an ask the answer claims (owner's ruling, 2026-12-05).
 6. **Free checks.** Does the answer address each ask? Does it contradict a figure the request states? These are notes. They never block.
-7. **Recompute vote, optional.** For a request judged to need a calculation, three blind samples recompute the typed results and a free check votes. A disagreement is a note, never a block. It is off unless two optional tiers are set, see [Model Tiers](#model-tiers).
+7. **Recompute vote, optional.** For a request judged to need a calculation, three blind samples recompute the typed results and a free check votes. A disagreement on an ask the answer leaves open, or one the same-meaning switch clears as worded differently, is a note. A disagreement on an ask the answer claims ends the run `blocked` (owner's ruling, 2026-12-05). It is off unless two optional tiers are set, see [Model Tiers](#model-tiers).
 8. **Decision switches, optional.** Small yes/no questions on the decision tier, asked before and after the answer.
 
 This workflow has no plan, no judge and no loop. Those belong to the other workflows, see [Workflows Are Files](#workflows-are-files).
@@ -117,7 +117,7 @@ curl -X POST http://localhost:8100/api/workflows \
 curl http://localhost:8100/api/workflows/<id>
 ```
 
-Poll until `status` is `completed`, `blocked` or `escalated`. With authentication on, add `-H "Authorization: Bearer <your API key or token>"`. A request may name its workflow: `{"request": "...", "workflow": "verify-first"}`.
+Poll until `status` is `completed`, `partial`, `blocked` or `escalated`. With authentication on, add `-H "Authorization: Bearer <your API key or token>"`. A request may name its workflow: `{"request": "...", "workflow": "verify-first"}`.
 
 **The premium model needs a spend limit.** When a premium model is set and triage sends a request to a role on the premium tier (in the engineering profile, the Applied Mathematician), the run stops after triage and asks. Its `error` says so, and `premium_limit_needed` gives the model, its price per output token and what a 65,536-token reply costs. Submit again with `premium_limit_usd`, the most you will spend on it (above 0, at most 100): `{"request": "...", "premium_limit_usd": 2}`. It is added to the run's spend ceiling, and the premium run is given more to work with, paid from it, 60 percent for the reply and 40 for what it reads: a premium reply gets as many tokens as 60 percent of what is left of the limit buys, up to 524,288, and waits for it as long as the run's time budget; the run's lookups read twice the pages and hand on as many characters as 40 percent of the limit buys at the premium model's prompt rate (four characters a token), kept to half the smallest context window among the seats that read them; and the premium role is asked to check its reading of each definition on small cases before it answers.
 
@@ -125,8 +125,9 @@ Both paths return the same record under `data`:
 
 | Field | What it holds |
 |---|---|
-| `status` | `completed`, `blocked` or `escalated` when the run has ended |
-| `answer` | the answer, only when the run completed |
+| `status` | `completed`, `partial`, `blocked` or `escalated` when the run has ended |
+| `answer` | the answer, when the run completed or ended `partial` |
+| `outcome` | beside the answer: the asks it `answered`, the asks left `open`, and what it `proved` |
 | `candidate` | the last answer written, when the run did not complete. Nothing endorsed it |
 | `confirmations` | what was checked against a source, in plain sentences |
 | `cautions` | what a reader should know before relying on the answer, in plain sentences |

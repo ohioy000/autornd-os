@@ -69,7 +69,7 @@ LEAD = "lead"                     # the domain lead among the builders
 
 # The statuses a gate may end a run with. Anything else in on_fail must name a
 # node to route to, and anything that is neither fails at load.
-TERMINAL_STATUSES = frozenset({"completed", "blocked", "escalated"})
+TERMINAL_STATUSES = frozenset({"completed", "partial", "blocked", "escalated"})
 
 
 @dataclass

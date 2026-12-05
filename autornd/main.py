@@ -42,7 +42,7 @@ async def end_stranded_runs() -> int:
     from autornd import database
     from autornd.models.workflow import Workflow, WorkflowStatus
 
-    ended = (WorkflowStatus.COMPLETED, WorkflowStatus.BLOCKED,
+    ended = (WorkflowStatus.COMPLETED, WorkflowStatus.PARTIAL, WorkflowStatus.BLOCKED,
              WorkflowStatus.ESCALATED)
     async with database.async_session() as session:
         result = await session.execute(

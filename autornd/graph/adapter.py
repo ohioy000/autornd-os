@@ -311,6 +311,8 @@ class PhaseRunner:
             return self._blocked_on_unmet(node, state)
         if node.check == "recompute_vote":
             return await self._recompute_vote_check(node, state)
+        if node.check == "answer_claims_hold":
+            return self._answer_claims_hold(state)
         if node.check not in registry:
             raise KeyError(
                 f"node '{node.id}' names unknown check '{node.check}'; "
@@ -471,6 +473,13 @@ class PhaseRunner:
                   else getattr(implement, "not_stated", None))
         args["not_stated"] = list(claims or [])
         args["proven"] = self._proven_asks(state)
+        # Owner's ruling of 2026-12-05 (three outcomes): the answer's answered and proved, read
+        # here as not_stated is. Only an implement node with outcomes: true is asked for them, so
+        # every other workflow's verdict carries both empty and is checked exactly as before.
+        for field in ("answered", "proved"):
+            value = (implement.get(field) if isinstance(implement, dict)
+                     else getattr(implement, field, None))
+            args[field] = list(value or [])
         result = get_check("blocked_on_unmet")(**args)
         if not result.passed:
             summary = getattr(implement, "summary", None)
@@ -488,6 +497,22 @@ class PhaseRunner:
                 "blocked_on": list(result.data["blocked"]),
             })
         return result
+
+    def _answer_claims_hold(self, state: ExecutionState) -> Result:
+        """Owner's ruling of 2026-12-05: does the recompute vote disagree on an ask the answer claims?
+
+        Read here rather than through declared args because the switch node that may clear a flag
+        as wording only is advisory and may have left no output; its absence clears nothing.
+        """
+        switches = state.outputs.get("answer_switches")
+        cleared = (switches.get("cleared") if isinstance(switches, dict)
+                   else getattr(switches, "cleared", None)) or []
+        blocked = state.outputs.get("blocked_check")
+        open_asks = ((blocked.data.get("open") if isinstance(blocked, Result)
+                      else (blocked or {}).get("open")) or [])
+        return get_check("answer_claims_hold")(
+            vote=state.outputs.get("recompute_vote"), open=list(open_asks),
+            cleared=list(cleared))
 
     @contextlib.asynccontextmanager
     async def _switching(self, where: str, state: ExecutionState):
@@ -824,6 +849,9 @@ class PhaseRunner:
                 # "none stated" for these asks and for no other.
                 proven=self._proven_asks(state),
                 earlier_attempts=self.earlier_attempts,
+                # Owner's ruling of 2026-12-05: only an implement node whose args carry
+                # outcomes: true asks for answered and proved.
+                outcomes=bool(node.args.get("outcomes", False)),
             )
 
         verdict, latest = await write_answer()
