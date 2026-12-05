@@ -603,11 +603,22 @@ class PhaseRunner:
         after triage, before the lookup and the answer are paid for; the client
         refuses a premium call with no limit as well, so no path spends past it.
         """
+        self.ask_for_premium_limit(list(verdict.specialists or []))
+
+    def ask_for_premium_limit(self, roles: list[object]) -> None:
+        """The premium-limit rule above, for any roles a run will staff.
+
+        Owner's ruling of 2026-12-05: a domain's workflow can name its lead
+        outright (workflows/mathematics.yaml names applied_mathematician), so
+        the hand-over after triage asks the same question of the roles the
+        new workflow pins, or a premium lead triage did not name would run
+        without the limit's wide reading.
+        """
         from autornd.routing.openrouter import PremiumLimitNeeded
         from autornd.specialists.registry import get_specialist
 
         if not any(get_specialist(role).router_function == "premium"
-                   for role in verdict.specialists or []):
+                   for role in roles):
             return
         needs = getattr(self.client, "needs_premium_limit", None)
         if callable(needs) and needs():

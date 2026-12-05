@@ -101,6 +101,40 @@ def requested_workflow(name: str) -> str:
         f"name one of: {choices}.")
 
 
+def domain_workflow(triage: object, running: str) -> tuple[str, str] | None:
+    """The workflow the run's first domain names, as (domain, file), if another.
+
+    Owner's ruling of 2026-12-05: each domain gets its own wiring, and a
+    request that names no workflow runs the one its domain names in the
+    profile (`workflow:` on the domain entry). `running` is the stem of the
+    workflow already running; a domain that names it, or names none, keeps
+    the run where it is. A name that is not an offered workflow raises
+    WorkflowNotOffered: a profile that points at a workflow nobody can run
+    is a broken profile, said at once, not a run quietly kept on the default.
+    """
+    from autornd.models.verdicts import domain_key
+    from autornd.profiles import get_profile
+
+    domains = getattr(triage, "domains", None) or []
+    if not domains:
+        return None
+    domain = domain_key(domains[0])
+    name = get_profile().get_domain_workflow(domain)
+    if not name or name == running:
+        return None
+    return domain, requested_workflow(name)
+
+
+def pinned_roles(spec: WorkflowSpec) -> list[str]:
+    """The roles a workflow's AI nodes name outright, not by roster token."""
+    from autornd.graph.spec import (FANOUT_ASSIGNED, FANOUT_BUILDERS,
+                                    FANOUT_PEERS, FANOUT_REVIEWERS, LEAD)
+    tokens = {None, FANOUT_ASSIGNED, FANOUT_BUILDERS, FANOUT_PEERS,
+              FANOUT_REVIEWERS, LEAD}
+    return [n.specialist for n in spec.nodes
+            if n.kind.value == "ai" and n.specialist not in tokens]
+
+
 class WorkflowEngine:
     def __init__(self, client: OpenRouterClient, session: AsyncSession):
         self.client = client
@@ -226,8 +260,39 @@ class WorkflowEngine:
         # Ruling D39: loop bounds come from the one shared map. This path kept
         # its own copy, which lacked the rework bound, so any blocking review
         # here crashed with a ConditionError instead of reaching rework.
+        # Owner's rulings of 2026-12-05 (a workflow per domain): a request
+        # that named its own workflow runs it as named; one that named none
+        # is handed, after triage, to the workflow its first domain names in
+        # the profile. The hand-over is recorded as a second workflow record
+        # carrying the domain, and the new workflow's pinned roles meet the
+        # premium-limit rule triage's roles met.
+        hand_over = None
+        if workflow_file is None:
+            running = Path(path).stem
+
+            def hand_over(state):
+                chosen = domain_workflow(state.outputs.get("triage"), running)
+                if chosen is None:
+                    return None
+                domain, target_path = chosen
+                target = load_spec(target_path)
+                runner.ask_for_premium_limit(pinned_roles(target))
+                logger.info("Workflow %d: domain %s hands over to %s",
+                            workflow.id, domain, target.name)
+                on_phase("workflow",
+                         {"name": target.name,
+                          "sha256": hashlib.sha256(
+                              Path(target_path).read_bytes()).hexdigest(),
+                          "domain": domain,
+                          "handed_over_from": spec.name},
+                         [ModelResponse(content="", model="", prompt_tokens=0,
+                                        completion_tokens=0, cost=0.0)],
+                         0)
+                return target
+
         executor = GraphExecutor(spec, runner, settings_lookup=settings_lookup(),
-                                 time_budget=settings.run_time_budget_seconds)
+                                 time_budget=settings.run_time_budget_seconds,
+                                 hand_over=hand_over)
 
         try:
             state = await executor.run(request)

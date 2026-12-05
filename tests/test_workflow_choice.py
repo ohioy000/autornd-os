@@ -26,7 +26,7 @@ from tests.test_api import _wire_file_backed_run
 from tests.test_watchdog import REQUEST
 
 ROOT = Path(__file__).resolve().parent.parent
-OFFERED = ["answer-and-recompute", "full-team", "lean", "verify-first"]
+OFFERED = ["answer-and-recompute", "full-team", "lean", "mathematics", "verify-first"]
 # sha256 of workflows/engineering-rnd.yaml on main before D55, the file
 # full-team.yaml was renamed from.
 OLD_FILE_SHA256 = "5815d62f347ff78934f2402c3492f17572d8ad260320f289f45b7bf26b37d153"
@@ -113,7 +113,7 @@ class TestARefusedNameLeavesNothing:
 
 
 class TestTheOfferedList:
-    async def test_the_four_are_listed_with_their_descriptions(self, api_client):
+    async def test_the_five_are_listed_with_their_descriptions(self, api_client):
         resp = await api_client.get("/api/workflows/offered")
         assert resp.status_code == 200
         listed = resp.json()["data"]

@@ -16,6 +16,7 @@ import asyncio
 import logging
 import time
 from dataclasses import asdict, dataclass, field
+from collections.abc import Callable
 from typing import Any, Protocol
 
 from autornd.graph.conditions import ConditionError, evaluate, resolve_path
@@ -509,9 +510,14 @@ class GraphExecutor:
         settings_lookup: dict[str, Any] | None = None,
         time_budget: float | None = None,
         reserve_seconds: float | None = None,
+        hand_over: Callable[[ExecutionState], WorkflowSpec | None] | None = None,
     ) -> None:
         self.spec = spec
         self.runner = runner
+        # Owner's ruling of 2026-12-05 (a workflow per domain): asked once,
+        # after the triage node, whether the run goes on in another workflow.
+        # None, the default, keeps every caller's run exactly as it was.
+        self.hand_over = hand_over
         # Conditional routing is evaluated here, where conditions live.
         if getattr(runner, "executor", None) is None:
             try:
@@ -1361,9 +1367,28 @@ class GraphExecutor:
             armed=armed,
             budget_seconds=float(self.time_budget) if armed else None,
             reserve_seconds=self.reserve_seconds if armed else None)
-        for node in self.spec.execution_order():
+        order = self.spec.execution_order()
+        handed = False
+        index = 0
+        while index < len(order):
+            node = order[index]
+            index += 1
             if not await self._execute(node, state):
                 break
+            # Owner's ruling of 2026-12-05: once triage has named the domain,
+            # the run may go on in the workflow that domain names. Triage's
+            # verdict is kept and not paid for twice: every node already in
+            # the trace is skipped in the new workflow's order.
+            if (self.hand_over is not None and not handed
+                    and node.prompt == "triage" and node.id in state.outputs):
+                handed = True
+                target = self.hand_over(state)
+                if target is not None:
+                    ran = {step.node_id for step in state.trace}
+                    self.spec = target
+                    order = [n for n in target.execution_order()
+                             if n.id not in ran]
+                    index = 0
         if not state.finished:
             # Ruling D49 (2): the completed terminal means
             # finished. The implement verdict carries a typed
