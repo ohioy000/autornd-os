@@ -18,9 +18,17 @@ Shipped shapes:
 | `plan-probe.yaml` | plan-phase probes |
 | `independent-check-probe.yaml` | a minimal workflow built to reach `independent_check` live; kept as the regression shape |
 
-`offered: true` at the top of a file lets a request name it (D55). The four that produce a
-deliverable declare it: `full-team`, `lean`, `verify-first`, `answer-and-recompute`. The
-probes do not, so only `AUTORND_WORKFLOW` and the eval runners can run them.
+`offered: true` at the top of a file lets a request name it (D55). The five that produce a
+deliverable declare it: `full-team`, `lean`, `verify-first`, `answer-and-recompute`,
+`mathematics`. The probes do not, so only `AUTORND_WORKFLOW` and the eval runners can run them.
+
+A domain can name its own workflow (owner's rulings, 2026-12-05): `workflow:` on a
+profile's domain entry, beside `lead:`. A request that names no workflow is handed to it
+after triage, when that domain is triage's first; triage's verdict is kept, not paid twice
+(`GraphExecutor(hand_over=...)`, `engine/workflow.py` `domain_workflow`). A request that
+names a workflow runs it as named. `mathematics.yaml` is the first: `answer-and-recompute`
+with the implement node naming `applied_mathematician` outright, so the premium lead writes
+the answer whatever role triage staffed.
 
 A node (`autornd/graph/spec.py:76`, loader at `:292`):
 

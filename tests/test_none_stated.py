@@ -478,14 +478,15 @@ class TestTheWorkflowsThatOptIn:
             if any(n.kind == "check" and n.check == "build_context" and n.args.get("none_stated")
                    for n in spec.nodes):
                 opting_in.append(Path(path).stem)
-        assert gated == ["answer-and-recompute", "full-team", "verify-first"]
-        assert opting_in == ["answer-and-recompute", "verify-first"]
+        assert gated == ["answer-and-recompute", "full-team", "mathematics", "verify-first"]
+        # Owner's rulings of 2026-12-05: mathematics is answer-and-recompute but for its writer.
+        assert opting_in == ["answer-and-recompute", "mathematics", "verify-first"]
         assert "none_stated" not in (root / "workflows" / "full-team.yaml").read_text(encoding="utf-8")
 
     def test_no_implement_node_carries_an_opt_in_of_its_own(self):
         """One switch: a proof exists only where the context node opted in, and a proof is all the
         implement prompt needs."""
-        for stem in ("answer-and-recompute", "full-team", "verify-first"):
+        for stem in ("answer-and-recompute", "full-team", "mathematics", "verify-first"):
             node = next(n for n in load(f"workflows/{stem}.yaml").nodes
                         if n.kind == "ai" and n.prompt == "implement")
             assert "none_stated" not in node.args

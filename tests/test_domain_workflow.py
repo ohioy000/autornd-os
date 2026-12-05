@@ -1,0 +1,258 @@
+"""A workflow per domain (owner's rulings of 2026-12-05).
+
+Each domain gets its own wiring. A profile's domain entry may name an offered
+workflow (`workflow:` beside `lead:`); a request that names no workflow runs
+the default until triage names its domain, then goes on in the workflow its
+first domain names, keeping triage's verdict. A workflow the request names
+itself is run as named. The first is mathematics: `workflows/mathematics.yaml`
+is answer-and-recompute with the answer written by applied_mathematician,
+named outright, on the premium tier.
+
+The measured reason: run 47 (2026-12-05) was triaged into the mathematics
+domain with an invented role, research_mathematician. The declared lead was
+never staffed, so the invented role led as a generalist on the engineering
+tier and was cut off three times at 32,768 tokens.
+
+Provider-free: the real graph and the real engine run behind a recording
+double.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
+import yaml
+
+from autornd.config import settings
+from autornd.engine.workflow import (WorkflowEngine, WorkflowNotOffered,
+                                     domain_workflow, pinned_roles)
+from autornd.graph.executor import GraphExecutor
+from autornd.graph.spec import load, parse
+from autornd.models.verdicts import TriageVerdict
+from autornd.models.workflow import WorkflowStatus
+from autornd.profiles import get_profile
+from autornd.routing.openrouter import OpenRouterClient
+from tests.conftest import make_mock_response, seal_double
+from tests.test_graph import ScriptedRunner
+
+ROOT = Path(__file__).resolve().parent.parent
+MATHEMATICS = ROOT / "workflows" / "mathematics.yaml"
+DEFAULT = ROOT / "workflows" / "answer-and-recompute.yaml"
+
+
+def _triage(*domains: str, specialists=("research_mathematician",)) -> TriageVerdict:
+    return TriageVerdict(domains=list(domains), risk="medium",
+                         specialists=list(specialists), summary="s")
+
+
+class TestTheProfileNamesTheWorkflow:
+    def test_mathematics_names_its_own_workflow(self):
+        assert get_profile().get_domain_workflow("mathematics") == "mathematics"
+
+    def test_a_domain_that_names_none_has_none(self):
+        assert get_profile().get_domain_workflow("backend") is None
+        assert get_profile().get_domain_workflow("no_such_domain") is None
+
+    def test_the_first_domain_decides(self):
+        domain, path = domain_workflow(_triage("mathematics", "backend"),
+                                       "answer-and-recompute")
+        assert domain == "mathematics"
+        assert Path(path) == MATHEMATICS
+        assert domain_workflow(_triage("backend", "mathematics"),
+                               "answer-and-recompute") is None
+
+    def test_a_run_already_in_the_named_workflow_stays(self):
+        assert domain_workflow(_triage("mathematics"), "mathematics") is None
+
+    def test_no_domain_keeps_the_run_where_it_is(self):
+        assert domain_workflow(_triage(), "answer-and-recompute") is None
+        assert domain_workflow(None, "answer-and-recompute") is None
+
+    def test_a_name_that_is_not_offered_is_refused_at_once(self, monkeypatch):
+        monkeypatch.setitem(get_profile().domains, "mathematics",
+                            {"lead": "applied_mathematician",
+                             "workflow": "triage-only"})
+        with pytest.raises(WorkflowNotOffered):
+            domain_workflow(_triage("mathematics"), "answer-and-recompute")
+
+
+class TestTheMathematicsWorkflow:
+    def test_it_is_answer_and_recompute_but_for_the_named_writer(self):
+        maths, default = load(MATHEMATICS), load(DEFAULT)
+        assert maths.offered is True
+        assert maths.ids == default.ids
+        for a, b in zip(maths.nodes, default.nodes):
+            if a.id == "implement":
+                assert a.specialist == "applied_mathematician"
+                assert b.specialist == "lead"
+                continue
+            assert a == b, a.id
+
+    def test_the_named_writer_is_the_premium_mathematician(self):
+        from autornd.specialists.registry import get_specialist
+        assert pinned_roles(load(MATHEMATICS)) == ["applied_mathematician"]
+        assert get_specialist("applied_mathematician").router_function == "premium"
+        assert pinned_roles(load(DEFAULT)) == []
+
+
+TWO = """
+name: first
+nodes:
+  - {id: triage, kind: ai, tier: triage, prompt: triage}
+  - {id: a, kind: ai, tier: engineering, prompt: a, depends_on: [triage]}
+"""
+OTHER = """
+name: other
+nodes:
+  - {id: triage, kind: ai, tier: triage, prompt: triage}
+  - {id: b, kind: ai, tier: engineering, prompt: b, depends_on: [triage]}
+  - {id: c, kind: ai, tier: engineering, prompt: c, depends_on: [b]}
+"""
+
+
+@pytest.mark.asyncio
+class TestTheExecutorHandsOver:
+    async def test_the_run_goes_on_in_the_new_workflow_without_a_second_triage(self):
+        runner = ScriptedRunner({"triage": {"domains": ["mathematics"]}})
+        asked: list[object] = []
+
+        def hand_over(state):
+            asked.append(state.outputs.get("triage"))
+            return parse(yaml.safe_load(OTHER))
+
+        executor = GraphExecutor(parse(yaml.safe_load(TWO)), runner, hand_over=hand_over)
+        state = await executor.run("r")
+        assert runner.ai_calls == ["triage", "b", "c"]
+        assert len(asked) == 1 and asked[0] == {"domains": ["mathematics"]}
+        assert executor.spec.name == "other"
+        assert state.status == "completed"
+
+    async def test_the_question_is_asked_once_per_run(self):
+        """A workflow handed to may itself classify again; that second
+        triage-prompt node does not hand the run over a second time."""
+        again = yaml.safe_load(OTHER)
+        again["nodes"].insert(1, {"id": "retriage", "kind": "ai",
+                                  "tier": "triage", "prompt": "triage",
+                                  "depends_on": ["triage"]})
+        runner = ScriptedRunner({"triage": {"domains": ["mathematics"]},
+                                 "retriage": {"domains": ["mathematics"]}})
+        asked: list[object] = []
+
+        def hand_over(state):
+            asked.append(state.outputs.get("triage"))
+            return parse(again)
+
+        await GraphExecutor(parse(yaml.safe_load(TWO)), runner,
+                            hand_over=hand_over).run("r")
+        assert len(asked) == 1
+        assert runner.ai_calls == ["triage", "retriage", "b", "c"]
+
+    async def test_no_hand_over_runs_the_workflow_as_written(self):
+        runner = ScriptedRunner({"triage": {"domains": ["mathematics"]}})
+        state = await GraphExecutor(parse(yaml.safe_load(TWO)), runner,
+                                    hand_over=lambda s: None).run("r")
+        assert runner.ai_calls == ["triage", "a"]
+        assert state.status == "completed"
+        runner = ScriptedRunner({"triage": {}})
+        await GraphExecutor(parse(yaml.safe_load(TWO)), runner).run("r")
+        assert runner.ai_calls == ["triage", "a"]
+
+
+# ── end to end, through the engine ───────────────────────────────────
+
+SUMMARY = "The bound is 12, by the counting argument stated in full."
+
+
+def _double():
+    """Every phase of answer-and-recompute, answered by the prompt's first
+    words; the system prompt of each call is recorded with its function."""
+    client = OpenRouterClient(api_key="test")
+    calls: list[dict[str, str]] = []
+
+    def route(user: str):
+        if user.startswith("Classify this engineering request"):
+            return {"domains": ["mathematics"], "risk": "medium",
+                    "specialists": ["research_mathematician"],
+                    "summary": "A bound."}
+        if user.startswith("List what this request asks"):
+            return {"asks": [{"quote": "Give the bound", "kind": "value"}]}
+        if user.startswith("Produce the answer to the following request"):
+            return {"reasoning": "r", "done": True, "green": True,
+                    "red_cause": None, "blocked_on": [], "summary": SUMMARY,
+                    "answered": [{"ask": 1, "why": "counted"}],
+                    "results": [{"ask": 1, "value": 12, "unit": ""}]}
+        return {}
+
+    async def chat_json(function, system_prompt, user_message, **kw):
+        calls.append({"function": function, "system": system_prompt,
+                      "user": user_message})
+        data = route(user_message)
+        response = make_mock_response(data, f"mock-{function}")
+        client._account(function, response.cost)
+        return data, response
+
+    client.chat_json = AsyncMock(side_effect=chat_json)
+    seal_double(client)
+    client.close = AsyncMock()
+    return client, calls
+
+
+REQUEST = "Give the bound on the size of the set, with its proof."
+
+
+@pytest.mark.asyncio
+class TestTheEngineHandsOver:
+    async def _run(self, db_session, monkeypatch, workflow_file=None,
+                   no_limit=False):
+        monkeypatch.setattr(settings, "autornd_workflow", "answer-and-recompute")
+        client, calls = _double()
+        if no_limit:
+            # A premium model is set and the caller gave no premium limit.
+            client.needs_premium_limit = lambda: True
+            client.get_model = lambda function: "vendor/premium-tier"
+            client._estimate_cost = lambda model, i, o: 0.00001
+        row = await WorkflowEngine(client, db_session).execute(
+            REQUEST, workflow_file=workflow_file)
+        await db_session.refresh(row, ["phases"])
+        records = [json.loads(p.verdict_json) for p in row.phases
+                   if p.phase == "workflow"]
+        implement = [c for c in calls if c["user"].startswith(
+            "Produce the answer to the following request")]
+        return row, records, implement
+
+    async def test_a_mathematics_request_is_answered_by_the_mathematician(
+            self, db_session, monkeypatch):
+        row, records, implement = await self._run(db_session, monkeypatch)
+        assert row.status is WorkflowStatus.COMPLETED, row.error
+        assert [r["name"] for r in records] == ["answer-and-recompute",
+                                               "mathematics"]
+        assert records[1]["domain"] == "mathematics"
+        assert records[1]["handed_over_from"] == "answer-and-recompute"
+        assert len(implement) == 1
+        assert "Applied Mathematician" in implement[0]["system"]
+        assert "Research Mathematician" not in implement[0]["system"]
+        # Triage is paid once.
+        assert [p.phase for p in row.phases].count("triage") == 1
+
+    async def test_a_workflow_the_request_names_is_run_as_named(
+            self, db_session, monkeypatch):
+        row, records, implement = await self._run(
+            db_session, monkeypatch, workflow_file=str(DEFAULT))
+        assert [r["name"] for r in records] == ["answer-and-recompute"]
+        assert len(implement) == 1
+        assert "Research Mathematician" in implement[0]["system"]
+
+    async def test_the_pinned_premium_lead_is_asked_for_a_limit(
+            self, db_session, monkeypatch):
+        """Triage named no premium role, so triage's own check let the run
+        on; the mathematics workflow pins one, and the hand-over asks for
+        the limit before the lookup and the answer are paid for."""
+        row, records, implement = await self._run(
+            db_session, monkeypatch, no_limit=True)
+        assert row.status is WorkflowStatus.BLOCKED
+        assert "PremiumLimitNeeded" in (row.error or "")
+        assert "premium_limit" in [p.phase for p in row.phases]
+        assert implement == []

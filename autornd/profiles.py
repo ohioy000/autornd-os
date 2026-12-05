@@ -128,6 +128,21 @@ class ProjectProfile:
             return str(lead) if lead else None
         return str(entry) if entry else None
 
+    def get_domain_workflow(self, domain: str) -> str | None:
+        """The offered workflow a profile-declared domain runs, if it names one.
+
+        Owner's ruling of 2026-12-05: each domain gets its own wiring. A
+        request that names no workflow is handed, after triage, to the
+        workflow its first domain names here (engine/workflow.py). Run 47
+        (2026-12-05) showed why: triage named mathematics and staffed an
+        invented role, which then led on the engineering tier.
+        """
+        entry = self._domain_entry(domain)
+        if not isinstance(entry, dict):
+            return None
+        name = str(entry.get("workflow") or "").strip()
+        return name or None
+
     def get_domain_checks(self, domain: str) -> tuple[str, ...]:
         """The validation questions this domain is judged by, if declared.
 

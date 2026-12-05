@@ -93,7 +93,13 @@ domains:
   # in coding theory had no domain and no role, so triage asked for a
   # "mathematician" and got a generalist with no checks (run 5, the Kakeya
   # question for Kerdock arms).
+  # Owner's rulings of 2026-12-05: each domain gets its own wiring. A request
+  # that names no workflow runs this one when triage's first domain is
+  # mathematics; it names applied_mathematician as the answer's writer
+  # outright. Run 47 named this domain and an invented role, which led on
+  # the engineering tier because the declared lead was never staffed.
   mathematics:
+    workflow: mathematics
     lead: applied_mathematician
     checks:
       - "Is every term defined, and is the problem well-posed in the setting stated?"
