@@ -867,6 +867,7 @@ async def run_implement(
     results: bool = False,
     proven: list[int] | None = None,
     earlier_attempts: str = "",
+    outcomes: bool = False,
 ) -> tuple[ImplementVerdict, list[ModelResponse]]:
     from autornd.profiles import framing, get_profile
     f = framing()
@@ -1005,6 +1006,25 @@ CONSIDERATIONS A REVIEWER RAISED (not requirements — weigh them; nothing is ju
             "- not_stated: list of the asks the page states none for, each entry naming the ask "
             "(its number) and why (the page and what was searched); only asks the grounding "
             "holds a proof of absence for; an empty list when there are none\n")
+    # Owner's ruling of 2026-12-05 (three outcomes): the answer names the asks it answers with a
+    # complete proof or a reproducible computation, and states each lemma or reduction it proves,
+    # so the run can end completed (at least one ask answered), partial (none answered, something
+    # proved) or blocked (neither) without reading prose. Gated on the node's args
+    # (args: {outcomes: true}): every other implement prompt is byte-identical to what it was.
+    outcomes_instruction = ""
+    outcomes_field = ""
+    if outcomes:
+        outcomes_instruction = (
+            "\nIn answered, name each ask your summary answers with a complete proof or a "
+            "reproducible computation. An ask answered only in part, or by a heuristic, goes in "
+            "blocked_on, not in answered. In proved, state each lemma or reduction your summary "
+            "proves in full, one short statement each, whether or not it answers an ask.")
+        outcomes_field = (
+            "- answered: list of the asks the summary answers with a complete proof or a "
+            "reproducible computation, each entry naming the ask (its number) and why (which "
+            "proof or computation); an empty list when there are none\n"
+            "- proved: list of short statements, one per lemma or reduction the summary proves "
+            "in full; an empty list when there are none\n")
     # The blocked_on sentence below is RULED text (Ruling D51 (h),
     # replacing Blueprint 016 B2's sentence by this ruling) — it is
     # carried verbatim by instruction and is not to be paraphrased.
@@ -1018,7 +1038,7 @@ CONSIDERATIONS A REVIEWER RAISED (not requirements — weigh them; nothing is ju
 The asks, quoted from the request — the answer is judged against these and nothing else:
 {render_asks(asks)}
 {results_instruction}
-If an ask cannot be honestly answered with the grounding available, name it by its number in blocked_on rather than producing something that answers it on paper.{none_stated_instruction}
+If an ask cannot be honestly answered with the grounding available, name it by its number in blocked_on rather than producing something that answers it on paper.{none_stated_instruction}{outcomes_instruction}
 Answer the request, and include the plan's falsifiers, kill triggers or assumption tables only if the request asks for them.
 {open_points_block}{feasibility_block}
 {feedback}
@@ -1032,7 +1052,7 @@ Return JSON with:
 - blocked_on: list of asks the work cannot honestly answer, each entry
   naming the ask (its number or its quote) and why it cannot be
   answered; an empty list when there are none
-{none_stated_field}- iteration: {iteration}
+{none_stated_field}{outcomes_field}- iteration: {iteration}
 {results_field}- summary: the implementation itself — the design, code, schema, procedure or
   calculation, in full. This field is the deliverable and is what the validate
   phase and every downstream reviewer will read, so write the work out rather

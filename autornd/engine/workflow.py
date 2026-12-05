@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 # as nodes complete; it must never move a row that has already ended.
 _TERMINAL = (
     WorkflowStatus.COMPLETED,
+    WorkflowStatus.PARTIAL,
     WorkflowStatus.BLOCKED,
     WorkflowStatus.ESCALATED,
 )

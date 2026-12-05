@@ -80,20 +80,25 @@ def _double(router, fail_on=(), error=None, delay=None):
 
 
 def _stripped(spec: WorkflowSpec) -> WorkflowSpec:
-    """The same workflow without the recompute, its vote and the decision
-    notes that follow them."""
+    """The same workflow without the recompute, its vote, the decision
+    notes that follow them, and the claims gate that reads them (owner's
+    ruling of 2026-12-05)."""
     return WorkflowSpec(
         spec.name,
         [n for n in spec.nodes
-         if n.id not in {"recompute", "recompute_vote", "answer_switches"}],
+         if n.id not in {"recompute", "recompute_vote", "answer_switches",
+                         "claims_hold", "claims_gate"}],
         spec.description)
 
 
 async def _run(spec: WorkflowSpec, fail_on=(), error=None, delay=None,
-               **budget):
+               answer=100.0, **budget):
     """One run of the real graph behind the double: answer 100 against
-    samples of 200, the flagged scenario of tests/test_recompute_vote.py."""
-    client, calls = _double(_workflow_router(100.0, [200.0, 200.0, 200.0]),
+    samples of 200, the flagged scenario of tests/test_recompute_vote.py.
+    `answer=200.0` is the agreeing scenario: since the owner's ruling of
+    2026-12-05 a flagged vote on a claimed ask blocks the run, so a test of
+    another property that compares statuses runs on agreement."""
+    client, calls = _double(_workflow_router(answer, [200.0, 200.0, 200.0]),
                             fail_on, error, delay)
     executor = GraphExecutor(spec, PhaseRunner(client), SETTINGS, **budget)
     return await executor.run(REQUEST)
@@ -120,7 +125,12 @@ class TestAFailedSample:
         spec = load(WORKFLOW)
         full = await _run(spec, fail_on={2}, error=error)
         without = await _run(_stripped(spec))
-        assert full.status == without.status == "completed"
+        # The failed sample does not stop the run: it goes on to the vote and
+        # the claims gate. The two samples left still outvote the answer, so
+        # under the owner's ruling of 2026-12-05 the claims gate blocks it.
+        assert full.outputs["claims_hold"]["disputed"] == [1]
+        assert full.status == "blocked"
+        assert without.status == "completed"
         vote = full.outputs["recompute_vote"]
         assert vote["samples_parsed"] == 2
         assert vote["samples_failed"] == 1
@@ -275,8 +285,11 @@ class TestTheReviewProbe:
             kw = {"fail_on": {2}, "error": (
                 ValueError("not a verdict") if row == "value_error"
                 else BudgetExceeded("run budget spent"))}
-        full = await _run(spec, **kw)
-        without = await _run(_stripped(spec), **kw)
+        # On agreement, so the vote itself decides nothing here and the
+        # status compares the advisory failure alone (owner's ruling of
+        # 2026-12-05: a flagged vote on a claimed ask now blocks).
+        full = await _run(spec, answer=200.0, **kw)
+        without = await _run(_stripped(spec), answer=200.0, **kw)
         assert full.status == without.status == "completed"
 
 

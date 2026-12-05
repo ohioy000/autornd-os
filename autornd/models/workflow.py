@@ -20,6 +20,9 @@ class WorkflowStatus(str, enum.Enum):
     REVIEW = "review"
     COMPLETED = "completed"
     BLOCKED = "blocked"
+    # Owner's ruling of 2026-12-05 (three outcomes): no ask answered, but the answer proves a
+    # lemma or reduction. Ends the run like blocked; the answer is still delivered, labelled.
+    PARTIAL = "partial"
     ESCALATED = "escalated"
 
 

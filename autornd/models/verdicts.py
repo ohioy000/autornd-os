@@ -493,6 +493,15 @@ class ImplementVerdict(BaseModel):
     # prose has nothing to vote on (the vote is then unchecked,
     # never passed).
     results: list[ResultValue] = Field(default_factory=list)
+    # Owner's ruling of 2026-12-05 (three outcomes): the asks the answer answers with a complete
+    # proof or a reproducible computation, each naming the ask by its number or its quote as
+    # blocked_on does. A run that blocks on some asks but answers at least one completes, the
+    # rest listed as open (graph/checks.py blocked_on_unmet). Defaulted: every recorded verdict
+    # predates it, and an implement node that does not ask for it reads as it always did.
+    answered: list[BlockedOnAsk] = Field(default_factory=list)
+    # Same ruling: each lemma or reduction the answer proves in full, one short statement each.
+    # A run that answers no ask but proves something ends partial, not blocked.
+    proved: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _green_from_red_cause(self):
@@ -514,13 +523,24 @@ class ImplementVerdict(BaseModel):
             return []
         return value
 
-    @field_validator("not_stated", mode="before")
+    @field_validator("not_stated", "answered", mode="before")
     @classmethod
     def _coerce_not_stated(cls, value: Any) -> Any:
         # A null is no claim, as a null blocked_on is no refusal.
         if value is None:
             return []
         return value
+
+    @field_validator("proved", mode="before")
+    @classmethod
+    def _coerce_proved(cls, value: Any) -> Any:
+        # A null is nothing proved; a single statement is a list of one; an entry the model
+        # wrote as an object keeps its text, and an empty one is dropped, not counted.
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            value = [value]
+        return [s for s in (_coerce_str(v) for v in value if v is not None) if str(s).strip()]
 
 
 # ── Validate ──

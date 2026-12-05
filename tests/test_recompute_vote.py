@@ -1096,9 +1096,11 @@ class TestTheWorkflow:
         assert spec.ids == [
             "triage", "asks", "asks_anchored", "context",
             "request_switches", "implement",
-            "blocked_check", "blocked_gate", "answer_end", "answer_end_gate",
-            "coverage", "consistency",
-            "recompute", "recompute_vote", "compute_check", "answer_switches"]
+            "blocked_check", "partial_gate", "blocked_gate", "answer_end",
+            "answer_end_gate", "coverage", "consistency",
+            "recompute", "recompute_vote", "compute_check", "answer_switches",
+            # Owner's ruling of 2026-12-05 (three outcomes).
+            "claims_hold", "claims_gate"]
         recompute = spec.get("recompute")
         assert recompute.kind is NodeKind.AI
         assert recompute.tier == "recompute"
@@ -1129,8 +1131,10 @@ class TestTheWorkflow:
             OpenRouterClient.FUNCTION_MODELS, "recompute",
             "vendor/recompute-tier")
         # Flagged: the answer's value (100) differs from the
-        # 2-of-3 majority of the samples (200) — the vote's note is
-        # on the delivery, and the run still completes.
+        # 2-of-3 majority of the samples (200). Until the owner's ruling
+        # of 2026-12-05 the run still completed; now a disagreement on an
+        # ask the answer claims is a claim that fails a check, and the
+        # run ends blocked at the claims gate.
         state, runner, calls = await _drive(
             load("workflows/answer-and-recompute.yaml"),
             _workflow_router(100.0, [200.0, 200.0, 200.0]), REQUEST)
@@ -1141,7 +1145,8 @@ class TestTheWorkflow:
             {"ask": 1, "answer": 100.0, "majority": 200.0, "support": 3}]
         assert vote["no_consensus"] == []
         assert vote["samples_parsed"] == 3
-        assert state.status == "completed"
+        assert state.status == "blocked"
+        assert state.outputs["claims_hold"]["disputed"] == [1]
         # The recompute made three separate calls on its own tier.
         recompute_calls = [c for c in calls if c["function"] == "recompute"]
         assert len(recompute_calls) == 3
@@ -1159,12 +1164,13 @@ class TestTheWorkflow:
         assert vote["no_consensus"] == []
         assert state.status == "completed"
 
-    async def test_the_run_status_is_decided_without_the_vote(
+    async def test_a_vote_disputing_a_claimed_ask_decides_the_status(
             self, monkeypatch):
-        """The vote never blocks, routes or revises: the same run
-        with the vote nodes removed completes with the same status —
-        on the flagged scenario, where the full run carries a flag
-        the stripped run cannot."""
+        """Owner's ruling of 2026-12-05 replaces D53's "the vote never
+        blocks" for asks the answer claims: on the flagged scenario the
+        full run ends blocked, while the same run with the vote and the
+        nodes that read it removed completes. The vote is still a note
+        only on an ask the answer leaves open (TestTheClaimsCheck)."""
         monkeypatch.setattr(
             openrouter.settings, "model_recompute",
             "vendor/recompute-tier")
@@ -1176,7 +1182,8 @@ class TestTheWorkflow:
             spec.name,
             [n for n in spec.nodes
              if n.id not in {"recompute", "recompute_vote",
-                             "answer_switches"}],
+                             "answer_switches", "claims_hold",
+                             "claims_gate"}],
             spec.description)
         full, _, _ = await _drive(
             spec, _workflow_router(100.0, [200.0, 200.0, 200.0]),
@@ -1186,7 +1193,8 @@ class TestTheWorkflow:
             REQUEST)
         assert full.outputs["recompute_vote"]["flagged"] is True
         assert "recompute_vote" not in without.outputs
-        assert full.status == without.status == "completed"
+        assert full.status == "blocked"
+        assert without.status == "completed"
 
     async def test_the_votes_output_reaches_the_delivery(self):
         """The API's delivery returns the run's persisted phases, and

@@ -514,7 +514,9 @@ def judges_agree(**judges: Any) -> Result:
 @check("blocked_on_unmet")
 def blocked_on_unmet(blocked_on: list[Any], asks: list[Any],
                      request: str, not_stated: list[Any] | None = None,
-                     proven: list[Any] | None = None) -> Result:
+                     proven: list[Any] | None = None,
+                     answered: list[Any] | None = None,
+                     proved: list[Any] | None = None) -> Result:
     """Did the implementer refuse on an ask? (Ruling D51 (5).)
 
     The B13 honest-refusal gate, re-anchored. The old check asked
@@ -550,12 +552,25 @@ def blocked_on_unmet(blocked_on: list[Any], asks: list[Any],
     refused exactly as a blocked ask is, because only a proof allows
     "none stated"; a claim naming no ask is a note. Both arguments are
     optional, so every caller that passes neither reads as it always did.
+
+    Owner's ruling of 2026-12-05 (three outcomes): `answered` names the asks the
+    answer answers with a complete proof or a reproducible computation, and
+    `proved` states each lemma or reduction it proves. A run that blocks on
+    some asks but answers at least one other passes, its blocked asks recorded
+    as `open`; one that answers none but proved something fails with `partial`
+    set, which the workflow's partial gate ends as partial rather than blocked.
+    An answered entry that names no ask, or names an ask it also blocks on,
+    answers nothing. Both are optional: a caller that passes neither, as every
+    workflow but the default does, reads exactly as before, with `answered` []
+    and `partial` false.
     """
     asks = list(asks or [])
     entries = [b for b in (blocked_on or []) if b is not None]
     claims = [c for c in (not_stated or []) if c is not None]
+    something_proved = any(str(p).strip() for p in (proved or []) if p is not None)
     if not entries and not claims:
-        return Result(True, "nothing blocked on", blocked=[], none_stated=[])
+        return Result(True, "nothing blocked on", blocked=[], none_stated=[],
+                      answered=[], open=[], partial=False)
 
     def names_an_ask(entry: Any) -> bool:
         ask = _ask_field(entry, "ask")
@@ -609,16 +624,32 @@ def blocked_on_unmet(blocked_on: list[Any], asks: list[Any],
                 "why": "none stated, claimed with no proof of absence in the grounding"
                        + (f" ({why})" if why else "")})
 
+    blocked_numbers = {_claimed_ask_number(e, asks) for e in named} | {
+        r["ask"] for r in refused}
+    answered_numbers = sorted({
+        n for n in (_claimed_ask_number(a, asks)
+                    for a in (answered or []) if a is not None)
+        if n is not None and n not in blocked_numbers})
     if named or refused:
         reasons = [rendered(e) for e in named] + [
             f"ask {r['ask']}: {r['why']}" for r in refused]
+        blocked = [{"ask": _ask_field(e, "ask"),
+                    "why": str(_ask_field(e, "why") or "")}
+                   for e in named] + refused
+        if answered_numbers:
+            return Result(
+                True,
+                "ask " + ", ".join(map(str, answered_numbers))
+                + " answered; open: " + "; ".join(reasons),
+                blocked=blocked, none_stated=accepted,
+                answered=answered_numbers, open=blocked, partial=False,
+            )
         return Result(
             False,
             "implementation names an ask it cannot satisfy: " + "; ".join(reasons),
-            blocked=[{"ask": _ask_field(e, "ask"),
-                      "why": str(_ask_field(e, "why") or "")}
-                     for e in named] + refused,
+            blocked=blocked,
             none_stated=accepted,
+            answered=[], open=blocked, partial=something_proved,
         )
     return Result(
         True,
@@ -628,6 +659,7 @@ def blocked_on_unmet(blocked_on: list[Any], asks: list[Any],
          + ", ".join(str(a["ask"]) for a in accepted)),
         blocked=[],
         none_stated=accepted,
+        answered=answered_numbers, open=[], partial=False,
     )
 
 
@@ -1739,6 +1771,38 @@ def recompute_vote(results: list[Any], samples: list[Any],
         samples_failed=samples_failed,
         samples_unreadable=samples_unreadable,
     )
+
+
+@check("answer_claims_hold")
+def answer_claims_hold(vote: Any, open: list[Any] | None = None,
+                       cleared: list[Any] | None = None) -> Result:
+    """Owner's ruling of 2026-12-05 (three outcomes): a claim that fails a check blocks.
+
+    The one check the owner named is the recompute vote. The vote stays a
+    note on an ask the answer leaves open, and on an ask the same_meaning
+    switch cleared as worded differently (the owner's ruling of 2026-11-14);
+    a disagreement on any other ask is a claim of the answer that blind
+    recomputation does not reproduce, and the run ends blocked. A vote that
+    was skipped, unchecked or flagged nothing passes. This replaces D53's
+    "the vote never blocks" for the workflow that carries this node, and only
+    for asks the answer claims.
+    """
+    disagreements = (vote.get("disagreements") if isinstance(vote, dict)
+                     else getattr(vote, "disagreements", None)) or []
+    if isinstance(vote, Result):
+        disagreements = vote.data.get("disagreements") or []
+    open_numbers = {_ask_field(e, "ask") for e in (open or [])}
+    cleared_labels = {str(c) for c in (cleared or [])}
+    disputed = sorted({
+        d["ask"] for d in disagreements
+        if isinstance(d, dict) and d.get("ask") not in open_numbers
+        and f"ask {d.get('ask')}" not in cleared_labels}, key=str)
+    if disputed:
+        return Result(False,
+                      "the recompute vote disagrees with the answer on ask "
+                      + ", ".join(map(str, disputed)) + ", which the answer claims",
+                      disputed=disputed)
+    return Result(True, "no claimed ask is disputed by the recompute vote", disputed=[])
 
 
 def text_disagreements(vote: Any, samples: Any) -> list[dict[str, Any]]:

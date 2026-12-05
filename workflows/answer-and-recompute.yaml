@@ -92,6 +92,9 @@ nodes:
       # Owner's ruling of 2026-11-21: a cut-off answer is written again, three
       # more times at most, "to have slack for the routers".
       cut_retries: 3
+      # Owner's ruling of 2026-12-05 (three outcomes): the answer names the asks
+      # it answers (answered) and the lemmas it proves (proved).
+      outcomes: true
 
   # Ruling D51 (5): the implementer's honest-refusal channel. An
   # entry that names an ask ends the run blocked — this workflow
@@ -107,10 +110,19 @@ nodes:
       request: request
     depends_on: [implement]
 
+  # Owner's ruling of 2026-12-05 (three outcomes): a run that answers no ask but
+  # proves a lemma or reduction ends partial, before the blocked gate can end it
+  # blocked. blocked_check passes when at least one ask is answered.
+  - id: partial_gate
+    kind: gate
+    condition: not blocked_check.partial
+    depends_on: [blocked_check]
+    on_fail: partial
+    on_fail_reason: "Partial: no ask answered, but the answer proves a lemma or reduction"
   - id: blocked_gate
     kind: gate
     condition: blocked_check.passed == true
-    depends_on: [blocked_check]
+    depends_on: [blocked_check, partial_gate]
     on_fail: blocked
     on_fail_reason: "Implementation blocked on an ask it cannot satisfy"
 
@@ -235,3 +247,17 @@ nodes:
     args:
       ask: [same_meaning, quote_answers]
     depends_on: [recompute_vote]
+  # Owner's ruling of 2026-12-05 (three outcomes): a claim that fails a check
+  # blocks. The recompute vote, as settled by same_meaning, disagreeing on an
+  # ask the answer claims (not one it lists as open) ends the run blocked.
+  - id: claims_hold
+    kind: check
+    check: answer_claims_hold
+    depends_on: [answer_switches]
+  - id: claims_gate
+    kind: gate
+    condition: claims_hold.passed == true
+    depends_on: [claims_hold]
+    on_fail: blocked
+    on_fail_reason: "A claim fails a check: the recompute vote disagrees with an answered ask"
+
