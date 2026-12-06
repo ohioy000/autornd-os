@@ -868,6 +868,7 @@ async def run_implement(
     proven: list[int] | None = None,
     earlier_attempts: str = "",
     outcomes: bool = False,
+    strict_asks: bool = False,
 ) -> tuple[ImplementVerdict, list[ModelResponse]]:
     from autornd.profiles import framing, get_profile
     f = framing()
@@ -1019,6 +1020,13 @@ CONSIDERATIONS A REVIEWER RAISED (not requirements — weigh them; nothing is ju
             "reproducible computation. An ask answered only in part, or by a heuristic, goes in "
             "blocked_on, not in answered. In proved, state each lemma or reduction your summary "
             "proves in full, one short statement each, whether or not it answers an ask.")
+        # Owner's ruling of 2026-12-06 (strict ask numbers): runs 48, 53 and 56 wrote the ask's
+        # number inside why and left ask empty, and run 56 ended completed with every ask open.
+        # Only a node with args strict_asks: true adds this; every other prompt is unchanged.
+        if strict_asks:
+            outcomes_instruction += (
+                " Every entry in answered and in blocked_on is an object whose ask field holds "
+                "the ask's number. Never leave ask empty, and never write the number inside why.")
         outcomes_field = (
             "- answered: list of the asks the summary answers with a complete proof or a "
             "reproducible computation, each entry naming the ask (its number) and why (which "

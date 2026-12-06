@@ -30,6 +30,8 @@ names a workflow runs it as named. `mathematics.yaml` is the first: `answer-and-
 with the implement node naming `applied_mathematician` outright, so the premium lead writes
 the answer whatever role triage staffed, and no recompute: blind samples cannot re-prove a
 theorem (run 51), and a vote disagreeing on a claimed ask would block it.
+Its ask numbers are strict (2026-12-06): `strict_asks` and `ask_retries: 1` on implement,
+`strict: true` on `blocked_check`. Run 56 completed with every ask open, numbered only in prose.
 
 A node (`autornd/graph/spec.py:76`, loader at `:292`):
 

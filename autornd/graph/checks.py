@@ -516,7 +516,8 @@ def blocked_on_unmet(blocked_on: list[Any], asks: list[Any],
                      request: str, not_stated: list[Any] | None = None,
                      proven: list[Any] | None = None,
                      answered: list[Any] | None = None,
-                     proved: list[Any] | None = None) -> Result:
+                     proved: list[Any] | None = None,
+                     strict: bool = False) -> Result:
     """Did the implementer refuse on an ask? (Ruling D51 (5).)
 
     The B13 honest-refusal gate, re-anchored. The old check asked
@@ -564,6 +565,11 @@ def blocked_on_unmet(blocked_on: list[Any], asks: list[Any],
     workflow but the default does, reads exactly as before, with `answered` []
     and `partial` false.
     """
+    if strict:
+        return _strict_outcome(
+            blocked_on_unmet(blocked_on, asks, request, not_stated=not_stated,
+                             proven=proven, answered=answered, proved=proved),
+            blocked_on, asks, request, answered, proved)
     asks = list(asks or [])
     entries = [b for b in (blocked_on or []) if b is not None]
     claims = [c for c in (not_stated or []) if c is not None]
@@ -661,6 +667,65 @@ def blocked_on_unmet(blocked_on: list[Any], asks: list[Any],
         none_stated=accepted,
         answered=answered_numbers, open=[], partial=False,
     )
+
+
+def _strict_outcome(base: Result, blocked_on: list[Any] | None,
+                    asks: list[Any] | None, request: str,
+                    answered: list[Any] | None,
+                    proved: list[Any] | None) -> Result:
+    """The three outcomes, read strictly (owner's ruling of 2026-12-06).
+
+    The owner's rule of 2026-12-05 is that a run completes only when at least
+    one ask is answered. Read leniently, a blocked_on entry that names no ask
+    is a note, so an answer whose open entries all put the ask's number inside
+    why passed with nothing answered: run 56 ended completed with ten asks
+    open and none answered. Read strictly, as a workflow asks with
+    args: {strict: true}:
+
+    - an unnumbered blocked_on entry is an open ask, not a note;
+    - the run passes only when the lenient reading found an answered ask;
+    - otherwise it fails, partial when something was proved, so the partial
+      gate ends it partial and the blocked gate ends it blocked.
+    """
+    numbered = {id(e) for e in (blocked_on or [])
+                if e is not None and _claimed_ask_number(e, list(asks or [])) is not None}
+    unnumbered = [{"ask": None, "why": str(_ask_field(e, "why") or "")}
+                  for e in (blocked_on or [])
+                  if e is not None and id(e) not in numbered
+                  and not (isinstance(_ask_field(e, "ask"), str)
+                           and str(_ask_field(e, "ask")).strip()
+                           and quote_anchors(str(_ask_field(e, "ask")), request))]
+    data = dict(base.data)
+    data["open"] = list(data.get("open") or []) + unnumbered
+    # Read here rather than taken from the lenient result, which returns
+    # before reading answered when nothing is blocked. An ask also blocked on
+    # answers nothing, as in the lenient reading.
+    asks = list(asks or [])
+    blocked_numbers = {n for n in (_claimed_ask_number(e, asks)
+                                   for e in (blocked_on or []) if e is not None)
+                       if n is not None}
+    blocked_numbers |= {o.get("ask") for o in data["open"]
+                        if isinstance(o, dict) and isinstance(o.get("ask"), int)}
+    numbers = sorted({n for n in (_claimed_ask_number(a, asks)
+                                  for a in (answered or []) if a is not None)
+                      if n is not None and n not in blocked_numbers})
+    if numbers:
+        data["answered"] = numbers
+        data["partial"] = False
+        return Result(True, base.detail if base.passed else (
+            "ask " + ", ".join(map(str, numbers)) + " answered; open: "
+            + base.detail), **data)
+    something_proved = any(str(p).strip() for p in (proved or []) if p is not None)
+    data["partial"] = something_proved
+    data["answered"] = []
+    if base.passed:
+        detail = ("no ask is answered by number"
+                  + (f"; {len(unnumbered)} open entr"
+                     + ("y names" if len(unnumbered) == 1 else "ies name")
+                     + " no ask number" if unnumbered else ""))
+    else:
+        detail = base.detail
+    return Result(False, detail, **data)
 
 
 def _claimed_ask_number(entry: Any, asks: list[Any]) -> int | None:

@@ -2,7 +2,7 @@
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-2963%20passing-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-2977%20passing-brightgreen.svg)](#testing)
 
 **A harness that lets low-cost models answer precise expert questions, shows what each answer rested on, and says honestly what it checked.**
 
@@ -272,7 +272,7 @@ The workflows that ship, one file each in `workflows/` (`tests/test_docs.py` che
 | Workflow | Shape |
 |---|---|
 | `answer-and-recompute` | the default, described under [What It Does](#what-it-does). Offered |
-| `mathematics` | `answer-and-recompute` with the answer written by `applied_mathematician`, named outright, on the premium tier. A request that names no workflow runs it when triage's first domain is mathematics (see below). Offered |
+| `mathematics` | `answer-and-recompute` with the answer written by `applied_mathematician`, named outright, on the premium tier, and no recompute: blind samples cannot re-prove a theorem, and a vote that disagrees on a claimed ask would block it. Its ask numbers are strict: every answered and open entry names its ask by number, an answer that does not is written again once, and the run completes only with an ask answered by number; otherwise it ends partial (a lemma proved) or blocked. A request that names no workflow runs it when triage's first domain is mathematics (see below). Offered |
 | `verify-first` | no plan: the asks, one answer, the free checks and one judge. One revision if the judge names a failed ask, escalated if the dissent survives. Offered |
 | `lean` | a plan, a build loop with validate, the cut-off gate, then one review. No feasibility review, no domain review and no escalation autopsy: a loop that does not converge ends `escalated`. Offered |
 | `full-team` | the full team: plan, feasibility, a build loop with domain review and judges, review with rework, an escalation autopsy, and an independent pass on work that cannot be recalled. Offered |

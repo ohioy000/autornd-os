@@ -58,6 +58,25 @@ class UnknownPromptError(KeyError):
     """A node names a prompt with no phase behind it."""
 
 
+def _unnumbered_entries(verdict: Any) -> int:
+    """How many answered or blocked_on entries name no ask by number.
+
+    Owner's ruling of 2026-12-06: under strict ask numbers an entry names its
+    ask by number in its own typed field. A quote is still read by the gate,
+    but this counts only what the prompt asked for, a number.
+    """
+    count = 0
+    for field in ("answered", "blocked_on"):
+        entries = (verdict.get(field) if isinstance(verdict, dict)
+                   else getattr(verdict, field, None)) or []
+        for entry in entries:
+            ask = (entry.get("ask") if isinstance(entry, dict)
+                   else getattr(entry, "ask", None))
+            if not (isinstance(ask, int) and not isinstance(ask, bool)):
+                count += 1
+    return count
+
+
 def _request_item(runner: Any, state: ExecutionState) -> list[tuple[str, Any]]:
     return [("request", {"request": state.request})]
 
@@ -863,6 +882,9 @@ class PhaseRunner:
                 # Owner's ruling of 2026-12-05: only an implement node whose args carry
                 # outcomes: true asks for answered and proved.
                 outcomes=bool(node.args.get("outcomes", False)),
+                # Owner's ruling of 2026-12-06: only a node with strict_asks: true is told
+                # to put every ask's number in its ask field.
+                strict_asks=bool(node.args.get("strict_asks", False)),
             )
 
         verdict, latest = await write_answer()
@@ -888,6 +910,23 @@ class PhaseRunner:
                 len(verdict.summary or ""),
                 getattr(latest[0], "finish_reason", None),
                 getattr(latest[0], "model", None), retry, retries)
+            verdict, latest = await write_answer()
+            responses.extend(latest)
+        # Owner's ruling of 2026-12-06 (strict ask numbers): an answered or
+        # blocked_on entry with no ask number is a malformed reply, and the answer
+        # is written again, args: {ask_retries: N} times at most. Runs 48, 53 and
+        # 56 put the number inside why; run 56 then ended completed with every ask
+        # open. A reply still unnumbered goes on to the strict check, which does
+        # not count it as answered. Each attempt is billed as made.
+        ask_retries = max(0, int(node.args.get("ask_retries", 0) or 0))
+        for retry in range(1, ask_retries + 1):
+            unnumbered = _unnumbered_entries(verdict)
+            if not unnumbered:
+                break
+            logger.warning(
+                "Answer names %d ask entr%s with no ask number: writing it again, "
+                "retry %d of %d", unnumbered, "y" if unnumbered == 1 else "ies",
+                retry, ask_retries)
             verdict, latest = await write_answer()
             responses.extend(latest)
         return verdict, responses
