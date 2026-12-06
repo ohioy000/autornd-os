@@ -99,6 +99,11 @@ nodes:
       # Owner's ruling of 2026-12-05 (three outcomes): the answer names the asks
       # it answers (answered) and the lemmas it proves (proved).
       outcomes: true
+      # Owner's ruling of 2026-12-06 (strict ask numbers): every answered and
+      # blocked_on entry carries its ask's number in its ask field, and an
+      # answer with an unnumbered entry is written again once (runs 48, 53, 56).
+      strict_asks: true
+      ask_retries: 1
 
   # Ruling D51 (5): the implementer's honest-refusal channel. An
   # entry that names an ask ends the run blocked — this workflow
@@ -112,6 +117,10 @@ nodes:
       blocked_on: implement.blocked_on
       asks: asks_anchored.anchored
       request: request
+      # Owner's ruling of 2026-12-06 (strict ask numbers): an open entry with
+      # no ask number is an open ask, not a note, and the run completes only
+      # with an ask answered by number. Run 56 completed with none answered.
+      strict: true
     depends_on: [implement]
 
   # Owner's ruling of 2026-12-05 (three outcomes): a run that answers no ask but

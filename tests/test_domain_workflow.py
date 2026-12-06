@@ -93,6 +93,11 @@ class TestTheMathematicsWorkflow:
             if a.id == "implement":
                 assert a.specialist == "applied_mathematician"
                 assert b.specialist == "lead"
+                assert a.args == {**b.args, "strict_asks": True, "ask_retries": 1}
+                continue
+            if a.id == "blocked_check":
+                # Owner's ruling of 2026-12-06: strict ask numbers.
+                assert a.args == {**b.args, "strict": True}
                 continue
             if a.id == "answer_switches":
                 # same_meaning reads the vote this workflow has not.
@@ -185,11 +190,19 @@ class TestTheExecutorHandsOver:
 SUMMARY = "The bound is 12, by the counting argument stated in full."
 
 
-def _double():
+ANSWER = {"reasoning": "r", "done": True, "green": True,
+          "red_cause": None, "blocked_on": [], "summary": SUMMARY,
+          "answered": [{"ask": 1, "why": "counted"}],
+          "results": [{"ask": 1, "value": 12, "unit": ""}]}
+
+
+def _double(answers=None):
     """Every phase of answer-and-recompute, answered by the prompt's first
-    words; the system prompt of each call is recorded with its function."""
+    words; the system prompt of each call is recorded with its function.
+    `answers` are the implement replies in call order, the last repeated."""
     client = OpenRouterClient(api_key="test")
     calls: list[dict[str, str]] = []
+    answers = list(answers or [ANSWER])
 
     def route(user: str):
         if user.startswith("Classify this engineering request"):
@@ -199,10 +212,9 @@ def _double():
         if user.startswith("List what this request asks"):
             return {"asks": [{"quote": "Give the bound", "kind": "value"}]}
         if user.startswith("Produce the answer to the following request"):
-            return {"reasoning": "r", "done": True, "green": True,
-                    "red_cause": None, "blocked_on": [], "summary": SUMMARY,
-                    "answered": [{"ask": 1, "why": "counted"}],
-                    "results": [{"ask": 1, "value": 12, "unit": ""}]}
+            made = sum(1 for c in calls if c["user"].startswith(
+                "Produce the answer to the following request"))
+            return dict(answers[min(made - 1, len(answers) - 1)])
         return {}
 
     async def chat_json(function, system_prompt, user_message, **kw):
@@ -225,9 +237,9 @@ REQUEST = "Give the bound on the size of the set, with its proof."
 @pytest.mark.asyncio
 class TestTheEngineHandsOver:
     async def _run(self, db_session, monkeypatch, workflow_file=None,
-                   no_limit=False):
+                   no_limit=False, answers=None):
         monkeypatch.setattr(settings, "autornd_workflow", "answer-and-recompute")
-        client, calls = _double()
+        client, calls = _double(answers)
         if no_limit:
             # A premium model is set and the caller gave no premium limit.
             client.needs_premium_limit = lambda: True
@@ -286,3 +298,60 @@ class TestTheEngineHandsOver:
         assert "PremiumLimitNeeded" in (row.error or "")
         assert "premium_limit" in [p.phase for p in row.phases]
         assert implement == []
+
+
+# ── strict ask numbers (owner's ruling of 2026-12-06) ─────────────────
+
+STRICT_SENTENCE = ("Every entry in answered and in blocked_on is an object whose ask "
+                   "field holds the ask's number.")
+# Run 56's shape: every open entry carries its number inside why.
+UNNUMBERED = {**ANSWER, "answered": [], "proved": ["Lemma 1."],
+              "blocked_on": [{"ask": None, "why": "1: not proved"}]}
+
+
+@pytest.mark.asyncio
+class TestStrictAskNumbers:
+    _run = TestTheEngineHandsOver._run
+
+    async def test_the_mathematics_prompt_asks_for_numbers_and_the_default_does_not(
+            self, db_session, monkeypatch):
+        await self._run(db_session, monkeypatch)
+        implement = [c for c in self.calls if c["user"].startswith(
+            "Produce the answer to the following request")]
+        assert STRICT_SENTENCE in implement[0]["user"]
+        await self._run(db_session, monkeypatch, workflow_file=str(DEFAULT))
+        implement = [c for c in self.calls if c["user"].startswith(
+            "Produce the answer to the following request")]
+        assert STRICT_SENTENCE not in implement[0]["user"]
+
+    async def test_an_unnumbered_answer_is_written_again_once(
+            self, db_session, monkeypatch):
+        row, _, implement = await self._run(
+            db_session, monkeypatch, answers=[UNNUMBERED, ANSWER])
+        assert len(implement) == 2
+        assert row.status is WorkflowStatus.COMPLETED, row.error
+
+    async def test_an_answer_still_unnumbered_with_a_lemma_ends_partial(
+            self, db_session, monkeypatch):
+        """Run 56: every ask open, none answered, lemmas proved. It ended
+        completed; read strictly it is partial."""
+        row, _, implement = await self._run(
+            db_session, monkeypatch, answers=[UNNUMBERED])
+        assert len(implement) == 2          # one rewrite, no more
+        assert row.status is WorkflowStatus.PARTIAL, row.error
+
+    async def test_nothing_answered_and_nothing_proved_ends_blocked(
+            self, db_session, monkeypatch):
+        bare = {**UNNUMBERED, "proved": []}
+        row, _, _ = await self._run(db_session, monkeypatch, answers=[bare])
+        assert row.status is WorkflowStatus.BLOCKED
+
+    async def test_the_default_workflow_still_reads_leniently(
+            self, db_session, monkeypatch):
+        """The ruling is scoped to the mathematics workflow: the default
+        workflow writes once and reads an unnumbered entry as a note."""
+        row, _, implement = await self._run(
+            db_session, monkeypatch, workflow_file=str(DEFAULT),
+            answers=[UNNUMBERED])
+        assert len(implement) == 1
+        assert row.status is WorkflowStatus.COMPLETED
