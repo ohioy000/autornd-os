@@ -6,6 +6,7 @@ was proven by breaking the line it guards.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -188,6 +189,20 @@ console.log([timeAgo(naive), timeAgo(zoned), timeAgo(offset)].join("|"));
             for seen in out.split("|"):
                 assert seen in ("9s ago", "10s ago", "11s ago"), (zone, out)
 
+
+    @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's own function")
+    def test_the_page_escapes_quotes_for_attribute_values(self):
+        """Audit of 2026-12-06 (F10): esc() escaped & < > through textContent but not
+        quotes, and the page puts its result inside value="..." attributes, where a
+        quote in a profile name or a setting would end the attribute and start markup."""
+        start = DASHBOARD.index("function esc(s)")
+        func = DASHBOARD[start:DASHBOARD.index("\n}\n", start) + 3]
+        script = func + """
+console.log(JSON.stringify([esc('a"b'), esc("a'b"), esc('<i>&'), esc(null), esc(undefined), esc(7)]));
+"""
+        out = subprocess.run(["node", "-e", script], capture_output=True, text=True,
+                             check=True).stdout.strip()
+        assert json.loads(out) == ["a&quot;b", "a&#39;b", "&lt;i&gt;&amp;", "", "", "7"]
 
 @pytest.mark.asyncio
 class TestARunStrandedByARestartIsEnded:

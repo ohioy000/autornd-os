@@ -409,7 +409,12 @@ async function loadDetail(id) {
     ).join('') + '</div>';
 }
 
-function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+// Escapes for text and for a quoted attribute value. Audit of 2026-12-06 (F10):
+// the textContent/innerHTML trick escaped & < > but not quotes, and esc() is used
+// inside value="..." attributes, where a quote ends the attribute.
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+}
 // The server stores UTC but SQLite hands the time back with no zone marker, so
 // `new Date("2026-11-17T20:00:00")` reads it as the browser's local time and a
 // browser west of Greenwich shows "-21600s ago". Seen on the real-key container
