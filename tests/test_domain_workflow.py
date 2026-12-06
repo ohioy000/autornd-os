@@ -6,7 +6,7 @@ the default until triage names its domain, then goes on in the workflow its
 first domain names, keeping triage's verdict. A workflow the request names
 itself is run as named. The first is mathematics: `workflows/mathematics.yaml`
 is answer-and-recompute with the answer written by applied_mathematician,
-named outright, on the premium tier.
+named outright, on the premium tier, and with no recompute.
 
 The measured reason: run 47 (2026-12-05) was triaged into the mathematics
 domain with an invented role, research_mathematician. The declared lead was
@@ -80,16 +80,35 @@ class TestTheProfileNamesTheWorkflow:
 
 
 class TestTheMathematicsWorkflow:
-    def test_it_is_answer_and_recompute_but_for_the_named_writer(self):
+    def test_it_is_answer_and_recompute_but_for_the_writer_and_the_recompute(self):
+        """Owner's rulings of 2026-12-05: the mathematician writes, and there
+        is no recompute. Every other node is the default's, unchanged."""
         maths, default = load(MATHEMATICS), load(DEFAULT)
         assert maths.offered is True
-        assert maths.ids == default.ids
-        for a, b in zip(maths.nodes, default.nodes):
+        dropped = {"recompute", "recompute_vote", "claims_hold", "claims_gate"}
+        assert maths.ids == [i for i in default.ids if i not in dropped]
+        by_id = {n.id: n for n in default.nodes}
+        for a in maths.nodes:
+            b = by_id[a.id]
             if a.id == "implement":
                 assert a.specialist == "applied_mathematician"
                 assert b.specialist == "lead"
                 continue
+            if a.id == "answer_switches":
+                # same_meaning reads the vote this workflow has not.
+                assert a.args == {"ask": ["quote_answers"]}
+                assert a.depends_on == ["consistency", "answer_end_gate"]
+                continue
             assert a == b, a.id
+
+    def test_no_node_runs_or_reads_a_recompute(self):
+        spec = load(MATHEMATICS)
+        assert [n.id for n in spec.nodes
+                if n.prompt == "recompute"
+                or n.check in ("recompute_vote", "answer_claims_hold")] == []
+        for node in spec.nodes:
+            named = " ".join(str(v) for v in (node.args or {}).values())
+            assert "recompute" not in named + " ".join(node.depends_on), node.id
 
     def test_the_named_writer_is_the_premium_mathematician(self):
         from autornd.specialists.registry import get_specialist
@@ -219,12 +238,21 @@ class TestTheEngineHandsOver:
         await db_session.refresh(row, ["phases"])
         records = [json.loads(p.verdict_json) for p in row.phases
                    if p.phase == "workflow"]
+        self.calls = calls
         implement = [c for c in calls if c["user"].startswith(
             "Produce the answer to the following request")]
         return row, records, implement
 
+    @pytest.mark.usefixtures("calculation_request")
     async def test_a_mathematics_request_is_answered_by_the_mathematician(
             self, db_session, monkeypatch):
+        # A recompute tier is configured and the request routed to a
+        # calculation, so the default workflow would run its samples.
+        from autornd.routing import openrouter
+        monkeypatch.setattr(openrouter.settings, "model_recompute",
+                            "vendor/recompute-tier")
+        monkeypatch.setitem(OpenRouterClient.FUNCTION_MODELS, "recompute",
+                            "vendor/recompute-tier")
         row, records, implement = await self._run(db_session, monkeypatch)
         assert row.status is WorkflowStatus.COMPLETED, row.error
         assert [r["name"] for r in records] == ["answer-and-recompute",
@@ -234,6 +262,8 @@ class TestTheEngineHandsOver:
         assert len(implement) == 1
         assert "Applied Mathematician" in implement[0]["system"]
         assert "Research Mathematician" not in implement[0]["system"]
+        # No recompute is run, even for a request switched to a calculation.
+        assert [c for c in self.calls if c["function"] == "recompute"] == []
         # Triage is paid once.
         assert [p.phase for p in row.phases].count("triage") == 1
 

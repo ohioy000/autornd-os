@@ -3,7 +3,7 @@
 > **This file is an archive.** Its narrative is the snapshot of 2026-10-21 and later sections were added as work went on. For where things stand now, read [`docs/HANDOVER-ONE-PAGE.md`](docs/HANDOVER-ONE-PAGE.md), [`docs/release-notes.md`](docs/release-notes.md) and [`docs/MODELS.md`](docs/MODELS.md). The test count in line 4 is kept true by a guard; the rest is history.
 
 **Repo:** `github.com/ohioy000/autornd-os` (public), the shared repository every agent works through; its `main` is the truth.
-**Tests:** 2962 · **Date of this snapshot:** 2026-10-21, counts re-derived against the tree under test
+**Tests:** 2963 · **Date of this snapshot:** 2026-10-21, counts re-derived against the tree under test
 
 > **Ruling D27 (2026-09-25):** the sha stamp is deleted — a fact about the tree you are on is verifiable there; a relationship to main is not, before you merge. The test count remains because it is a property of the tree under test. If a reader needs the sha, git answers that question and cannot be stale because it is the answer rather than a copy of it.
 
@@ -335,7 +335,7 @@ evals/
   grounding/*.yaml       ★  8 sectors graded against published figures
 
 profiles/*.yaml             ten tracked profiles (§5)
-tests/                      120 files, 2962 tests
+tests/                      120 files, 2963 tests
 
 ```
 
@@ -747,7 +747,7 @@ D31 below. If any credential is later shown exposed, this disposition
 is revoked and the warning re-opens with a date.
 ```
 
-### 3.7 Test distribution (2962 total)
+### 3.7 Test distribution (2963 total)
 
 Regenerated from `pytest tests/ --collect-only -q` on 2026-12-06 (120 files).
 
@@ -765,7 +765,7 @@ Regenerated from `pytest tests/ --collect-only -q` on 2026-12-06 (120 files).
 | test_cut_off_answers.py | 42 | test_d51_acceptance.py | 48 |
 | test_direct_baseline.py | 6 | test_doc_corpora.py | 9 |
 | test_docker_context.py | 7 | test_docs.py | 24 |
-| test_domain_workflow.py | 14 | test_engine.py | 10 |
+| test_domain_workflow.py | 15 | test_engine.py | 10 |
 | test_env_ignore.py | 7 | test_evals.py | 74 |
 | test_evidence_shape.py | 14 | test_failure_path_terminal.py | 18 |
 | test_figure_check.py | 17 | test_figure_parsing.py | 10 |
@@ -851,7 +851,7 @@ surface, and the tiers nobody has measured. §5.
 
 ### 4.2 Known bugs, blockers and failing tests
 
-**No failing unit tests — 2962/2962 pass or are skipped by design (2 skipped: the golden-fixture writers, which run only with `WRITE_GOLDEN`).** Everything below is a live-behaviour
+**No failing unit tests — 2963/2963 pass or are skipped by design (2 skipped: the golden-fixture writers, which run only with `WRITE_GOLDEN`).** Everything below is a live-behaviour
 
 **Accuracy, as measured and as it may be said (2026-11-25).** The first hold-out asked again with every addition on read 104 of 126 right (82.5 percent) against 113 of 126 (89.7 percent) before; 16 of the 17 missing answers were provider failures, and of the answers made 104 of 109 (95.4 percent) were right against 113 of 122 (92.6 percent), p = 0.27 one-sided. So the data show no clear gain and no clear loss from the additions; per answer made the harness sits at 93 to 95 percent on this set both times, and the second hold-out's figure is the fresh one. The failures traced since were retrieval, not reasoning, and are fixed at their roots: an empty script frame read as a page, a fetch that hung on an IPv6 address first, a wrong edition of a rule. Record: `docs/reviews/2026-11-24-first-holdout-same-set.md` on the evals record branch, and the 2026-11-25 reviews there.
 
