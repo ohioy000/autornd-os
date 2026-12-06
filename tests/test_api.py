@@ -631,9 +631,27 @@ class TestARebindingPageIsNotALoopbackCaller:
                                         headers={"host": "evil.example"})
         assert refused.status_code == 403
 
+    async def test_a_name_that_only_begins_with_127_is_not_this_machine(self, api_client, monkeypatch):
+        """Audit of 2026-12-06 (F1). The Host test was a string prefix, so a page at
+        127.attacker.example, rebound to 127.0.0.1, was served as a local caller:
+        the S6-1 fix walked around by any name beginning 127. A name is this
+        machine only when it parses as a loopback address (or is localhost)."""
+        _unauthenticated(monkeypatch)
+        for host in ("127.evil.example", "127.0.0.1.attacker.net:80", "127.1.evil.com",
+                     "127", "localhost.evil.example"):
+            refused = await api_client.get("/api/workflows", headers={"host": host})
+            assert refused.status_code == 403, host
+
+    async def test_a_name_that_begins_with_127_cannot_change_settings(self, api_client, monkeypatch):
+        _unauthenticated(monkeypatch)
+        refused = await api_client.put("/api/settings", json={"max_iterations": 3},
+                                       headers={"host": "127.evil.example:8100"})
+        assert refused.status_code == 403
+
     async def test_every_name_for_this_machine_is_served(self, api_client, monkeypatch):
         _unauthenticated(monkeypatch)
-        for host in ("localhost", "localhost:8100", "127.0.0.1:8100", "[::1]:8100", "LOCALHOST"):
+        for host in ("localhost", "localhost:8100", "127.0.0.1:8100", "127.0.0.2", "[::1]:8100",
+                     "::1", "LOCALHOST", "localhost."):
             served = await api_client.get("/api/workflows", headers={"host": host})
             assert served.status_code == 200, host
 
@@ -996,3 +1014,95 @@ class TestTheRunCapAndTheDuplicate:
             stranger = await b.post("/api/workflows", json={"request": REQUEST})
             assert stranger.status_code == 202
             await first
+
+
+class TestAProfileIsNotSwitchedUnderARunningRun:
+    """Audit of 2026-12-06 (F5), on the owner's word: a switch rewrote every
+    specialist prompt for the runs in flight, so a run measured across one ran half
+    on each profile, and nothing recorded it."""
+
+    async def test_a_switch_while_a_run_is_in_flight_is_refused_and_stores_nothing(
+            self, api_client, monkeypatch):
+        from autornd.api import routes
+        from autornd.config import settings
+        from autornd.profiles import get_profile
+
+        _unauthenticated(monkeypatch)
+        before = get_profile().name
+        routes._run_gate.admit(("host", "127.0.0.1"), "a request in flight", "default")
+        try:
+            switched = await api_client.post("/api/profiles/example")
+            assert switched.status_code == 409
+            assert "in flight" in switched.json()["detail"]
+            put = await api_client.put("/api/settings", json={"autornd_profile": "example"})
+            assert put.status_code == 409
+            assert settings.autornd_profile != "example"
+            assert get_profile().name == before
+        finally:
+            routes._run_gate.release(("host", "127.0.0.1"), "a request in flight", "default")
+
+    async def test_with_no_run_in_flight_the_switch_goes_through(self, api_client, monkeypatch):
+        _unauthenticated(monkeypatch)
+        switched = await api_client.post("/api/profiles/example")
+        assert switched.status_code == 200
+
+
+@pytest.mark.asyncio
+class TestTheDoublecheckAnswersWhatItCannotDoWithAFourHundred:
+    """Audit of 2026-12-06 (F12): a stored answer the verdict cannot read, and a
+    spend stop during the check, both answered 500 through the catch-all, and the
+    spend a stopped check had booked never reached the run's cost."""
+
+    async def _workflow(self, db_session, implement: dict) -> int:
+        w = Workflow(request="check this answer", status=WorkflowStatus.COMPLETED,
+                     total_cost=0.10)
+        db_session.add(w)
+        await db_session.flush()
+        db_session.add(PhaseResult(workflow_id=w.id, phase="implement", iteration=1,
+                                   verdict_json=json.dumps(implement),
+                                   model_used="test", cost=0.0))
+        await db_session.commit()
+        return w.id
+
+    async def test_an_unreadable_stored_answer_is_a_400(self, api_client, db_session, monkeypatch):
+        from autornd.config import settings
+
+        monkeypatch.setattr(settings, "model_premium", "test/premium-model")
+        wid = await self._workflow(db_session, {"green": True})   # no done, no summary
+        resp = await api_client.post(f"/api/workflows/{wid}/doublecheck")
+        assert resp.status_code == 400
+        assert "cannot be read" in resp.json()["detail"]
+
+    async def test_a_spend_stop_is_a_400_and_its_spend_is_booked(self, api_client, db_session,
+                                                                  monkeypatch):
+        from unittest.mock import AsyncMock
+
+        from sqlalchemy import select
+
+        from autornd.api import routes
+        from autornd.config import settings
+        from autornd.routing.openrouter import BudgetExceeded, OpenRouterClient
+        from tests.conftest import seal_double
+
+        monkeypatch.setattr(settings, "model_premium", "test/premium-model")
+        wid = await self._workflow(db_session, {"done": True, "green": True, "summary": "s"})
+
+        def _make():
+            client = OpenRouterClient(api_key="test")
+
+            async def _over(function, *args, **kwargs):
+                client._account(function, 0.02)
+                raise BudgetExceeded("stopped at $0.5200 (ceiling $0.5000)")
+
+            client.chat_json = AsyncMock(side_effect=_over)
+            seal_double(client)
+            client.close = AsyncMock()
+            return client
+
+        monkeypatch.setattr(routes, "OpenRouterClient", _make)
+        resp = await api_client.post(f"/api/workflows/{wid}/doublecheck")
+        assert resp.status_code == 400
+        assert "not run to the end" in resp.json()["detail"]
+        row = (await db_session.execute(select(Workflow).where(Workflow.id == wid))).scalar_one()
+        await db_session.refresh(row)
+        assert row.total_cost == pytest.approx(0.12)

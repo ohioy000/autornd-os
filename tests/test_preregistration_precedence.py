@@ -77,6 +77,17 @@ def _first_authored(path: str) -> datetime | None:
     return datetime.fromisoformat(out[-1]) if out else None
 
 
+def _is_shallow() -> bool:
+    """Is this clone shallow? Audit of 2026-12-06 (F11): on a shallow clone every file
+    reads as added at the boundary commit, so each case failed with "the registration
+    did NOT precede the run" — a defect the code does not have. CI checks out with
+    fetch-depth 0. An instrument that cannot compute its subject says so; it does not
+    report a failure (convention 28)."""
+    out = subprocess.run(["git", "rev-parse", "--is-shallow-repository"],
+                         cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    return out == "true"
+
+
 def _trace_written(path: str) -> datetime | None:
     full = ROOT / path
     if not full.exists():
@@ -100,6 +111,9 @@ def test_there_are_registered_pairs_to_check():
 def test_the_registration_preceded_the_run(prereg, trace):
     if not (ROOT / ROOT.name).exists() and not (ROOT / ".git").exists():
         pytest.skip("not a git checkout")
+    if _is_shallow():
+        pytest.skip("shallow clone: author dates are the boundary commit's, so "
+                    "precedence cannot be computed here (run `git fetch --unshallow`)")
 
     authored = _first_authored(prereg)
     written = _trace_written(trace)

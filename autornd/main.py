@@ -76,6 +76,14 @@ async def lifespan(app: FastAPI):
         logger.info(
             "No API_KEY or JWT_SECRET configured: serving loopback callers "
             "only. Set one in .env to serve remote callers.")
+    if settings.api_key and not settings.jwt_secret:
+        # Audit of 2026-12-06 (F9): with no JWT_SECRET a login still issues a
+        # token, signed with a secret made for this process, so every token
+        # stops working when the server restarts. Said once, here.
+        logger.warning(
+            "API_KEY is set but JWT_SECRET is not: account logins work until "
+            "the server restarts, then every token is refused. Set JWT_SECRET "
+            "in .env to keep them.")
 
     try:
         status = await check_models()
@@ -125,5 +133,8 @@ if __name__ == "__main__":
         "autornd.main:app",
         host=settings.api_host,
         port=settings.api_port,
-        reload=True,
+        # Not reload=True (audit of 2026-12-06, F8): a file watcher restarting
+        # the server mid-run is a development convenience, and every restart
+        # ends the runs in flight (end_stranded_runs). Develop with
+        # `uvicorn autornd.main:app --reload`.
     )

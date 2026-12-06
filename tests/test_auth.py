@@ -260,3 +260,155 @@ class TestTheServerEndsStrandedRunsWhenItStarts:
         async with main.lifespan(main.app):
             pass
         sweep.assert_awaited_once()
+
+
+@pytest.fixture
+def _fresh_throttle(monkeypatch):
+    from autornd.api import routes
+    monkeypatch.setattr(routes, "_login_throttle", None)
+
+
+@pytest.mark.asyncio
+class TestLoginResistsGuessing:
+    """Audit of 2026-12-06 (F9): login was public and unthrottled, an unknown name
+    skipped the hash (and so answered sooner), two registrations of one name at once
+    answered 500, and passwords were hashed at 260,000 PBKDF2 rounds."""
+
+    async def _register(self, api_client, name):
+        resp = await api_client.post("/api/auth/register", json={
+            "username": name, "email": f"{name}@test.com", "password": "testpass123"})
+        assert resp.status_code == 201
+
+    async def test_five_failures_lock_that_name_from_that_address(self, api_client, _fresh_throttle):
+        await self._register(api_client, "guessed")
+        for _ in range(5):
+            bad = await api_client.post("/api/auth/login",
+                                        json={"username": "guessed", "password": "wrong-guess"})
+            assert bad.status_code == 401
+        locked = await api_client.post("/api/auth/login",
+                                       json={"username": "guessed", "password": "testpass123"})
+        assert locked.status_code == 429
+        assert "try again in" in locked.json()["detail"]
+
+    async def test_a_good_login_clears_the_count(self, api_client, _fresh_throttle):
+        await self._register(api_client, "forgetful")
+        for _ in range(4):
+            await api_client.post("/api/auth/login",
+                                  json={"username": "forgetful", "password": "wrong-guess"})
+        good = await api_client.post("/api/auth/login",
+                                     json={"username": "forgetful", "password": "testpass123"})
+        assert good.status_code == 200
+        again = await api_client.post("/api/auth/login",
+                                      json={"username": "forgetful", "password": "wrong-guess"})
+        assert again.status_code == 401
+
+    async def test_an_unknown_name_is_checked_against_a_hash(self, api_client, monkeypatch,
+                                                             _fresh_throttle):
+        from autornd.api import auth
+
+        checked: list[str] = []
+        real = auth.verify_password
+
+        def _spy(password, hashed):
+            checked.append(hashed)
+            return real(password, hashed)
+
+        monkeypatch.setattr(auth, "verify_password", _spy)
+        resp = await api_client.post("/api/auth/login",
+                                     json={"username": "nobody-here", "password": "whatever1"})
+        assert resp.status_code == 401
+        assert checked == [auth._NO_ACCOUNT_HASH]
+
+    async def test_a_registration_that_loses_the_race_is_a_409(self, api_client, monkeypatch):
+        """Both passed the duplicate check; the second insert met the unique constraint."""
+        from sqlalchemy.ext.asyncio import AsyncSession
+
+        await self._register(api_client, "racer")
+        real = AsyncSession.execute
+
+        async def _blind_check(self, statement, *args, **kwargs):
+            result = await real(self, statement, *args, **kwargs)
+            if "FROM users" in str(statement) and "INSERT" not in str(statement):
+                class _Nothing:
+                    def scalar_one_or_none(self):
+                        return None
+                return _Nothing()
+            return result
+
+        monkeypatch.setattr(AsyncSession, "execute", _blind_check)
+        resp = await api_client.post("/api/auth/register", json={
+            "username": "racer", "email": "racer2@test.com", "password": "testpass123"})
+        assert resp.status_code == 409
+
+
+class TestPasswordHashes:
+    def test_a_new_hash_records_the_current_work_factor(self):
+        from autornd.api.auth import PBKDF2_ITERATIONS, hash_password, needs_rehash, verify_password
+
+        hashed = hash_password("correct horse")
+        assert int(hashed.split("$")[1]) == PBKDF2_ITERATIONS >= 600_000
+        assert verify_password("correct horse", hashed)
+        assert not verify_password("wrong horse", hashed)
+        assert not needs_rehash(hashed)
+
+    def test_a_hash_from_before_still_verifies_and_is_marked_for_rewriting(self):
+        import hashlib
+        import os
+
+        from autornd.api.auth import needs_rehash, verify_password
+
+        salt = os.urandom(16)
+        legacy = salt.hex() + ":" + hashlib.pbkdf2_hmac(
+            "sha256", b"correct horse", salt, 260_000).hex()
+        assert verify_password("correct horse", legacy)
+        assert needs_rehash(legacy)
+
+
+@pytest.mark.asyncio
+class TestALegacyHashIsRewrittenOnLogin:
+    async def test_the_stored_hash_moves_to_the_current_factor(self, api_client, db_session,
+                                                              _fresh_throttle):
+        import hashlib
+        import os
+
+        from sqlalchemy import select
+
+        from autornd.api.auth import PBKDF2_ITERATIONS
+        from autornd.models.user import User
+
+        salt = os.urandom(16)
+        legacy = salt.hex() + ":" + hashlib.pbkdf2_hmac(
+            "sha256", b"testpass123", salt, 260_000).hex()
+        db_session.add(User(username="oldtimer", email="old@test.com", password_hash=legacy))
+        await db_session.commit()
+        resp = await api_client.post("/api/auth/login",
+                                     json={"username": "oldtimer", "password": "testpass123"})
+        assert resp.status_code == 200
+        user = (await db_session.execute(select(User).where(User.username == "oldtimer"))).scalar_one()
+        assert user.password_hash.startswith(f"pbkdf2_sha256${PBKDF2_ITERATIONS}$")
+
+
+class TestTheLoginThrottleStaysBounded:
+    """Login is public: a caller sending a new name with every request must not grow
+    the throttle's table without end (follow-up to the audit of 2026-12-06, F9)."""
+
+    def test_the_table_never_holds_more_than_its_bound(self, monkeypatch):
+        from autornd.api.auth import LoginThrottle
+
+        monkeypatch.setattr(LoginThrottle, "MAX_KEYS", 50)
+        throttle = LoginThrottle()
+        for i in range(500):
+            throttle.failed(("203.0.113.9", f"name-{i}"), now=1000.0 + i)
+        assert len(throttle._failures) <= 50
+
+    def test_a_locked_pair_survives_a_sweep_of_expired_ones(self, monkeypatch):
+        from autornd.api.auth import LoginThrottle
+
+        monkeypatch.setattr(LoginThrottle, "MAX_KEYS", 10)
+        throttle = LoginThrottle()
+        for i in range(10):
+            throttle.failed(("198.51.100.1", f"old-{i}"), now=0.0)
+        for _ in range(5):
+            throttle.failed(("198.51.100.2", "target"), now=2000.0)
+        assert throttle.retry_after(("198.51.100.2", "target"), now=2001.0) is not None
+        assert all(not k[1].startswith("old-") for k in throttle._failures)

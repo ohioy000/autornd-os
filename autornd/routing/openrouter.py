@@ -402,6 +402,21 @@ class SpendGuardRefused(BudgetExceeded):
             f"${worst_case:.4f}, and ${remaining:.4f} remained")
 
 
+class UnpricedCallRefused(BudgetExceeded):
+    """Audit of 2026-12-06 (F4): a call to a model the catalogue does not price was
+    not made, because the client was told to refuse blind calls
+    (REFUSE_UNPRICED_CALLS). Typed, naming the tier and model, in the spend-stop
+    form the other refusals take."""
+
+    def __init__(self, function: str, model: str, spend: float, ceiling: float) -> None:
+        self.function, self.model = function, model
+        super().__init__(
+            f"stopped at ${spend:.4f} before a call (ceiling ${ceiling:.4f}): "
+            f"the {function} call to {model} has no catalogue price, so its worst "
+            f"case cannot be reserved, and unpriced calls are refused "
+            f"(REFUSE_UNPRICED_CALLS)")
+
+
 class PremiumLimitNeeded(BudgetExceeded):
     """A premium call was about to be made and the caller set no premium limit.
 
@@ -605,6 +620,10 @@ class OpenRouterClient:
         self.provider_failures: list[dict[str, Any]] = []
         self.call_ceiling: int | None = None
         self.spend_ceiling: float | None = None
+        # Audit of 2026-12-06 (F4): refuse, rather than make blind, a call the
+        # catalogue cannot price while a ceiling is set. Off unless the caller
+        # sets it; the API sets it from REFUSE_UNPRICED_CALLS.
+        self.refuse_unpriced: bool = False
         # The caller's premium limit in USD (owner's ruling, 2026-12-03), None
         # until one is given: a premium call is then refused before any spend.
         self.premium_limit: float | None = None
@@ -762,6 +781,9 @@ class OpenRouterClient:
             return None
         rates = _model_pricing.get(model)
         if not rates:
+            if self.refuse_unpriced:
+                raise UnpricedCallRefused(function, model, self._committed(),
+                                          self.spend_ceiling)
             self.spend_guard_blind.append({"function": function, "model": model})
             return None
         prompt_rate, completion_rate = rates
@@ -1546,6 +1568,10 @@ class OpenRouterClient:
         """
         import asyncio as _aio
 
+        # Audit of 2026-12-06: with no attempt the loop below never ran and the
+        # final `raise last_error` raised None, a TypeError naming nothing.
+        if max_retries < 1:
+            raise ValueError(f"chat_json needs at least one attempt (max_retries={max_retries})")
         last_error = None
         # What the previous attempt got wrong, fed back into the next one.
         # Re-asking an identical question is close to hoping: a model that
@@ -2060,6 +2086,15 @@ async def _confirm_models(model_ids: set[str]) -> set[str]:
 
 def get_model_status() -> dict[str, dict]:
     return _model_status
+
+
+def unpriced_tiers() -> list[str]:
+    """The configured tiers whose model the loaded catalogue does not price: the
+    spend guard is blind for every call to them (audit of 2026-12-06, F4). Read
+    when asked, so a catalogue that could not be fetched reads as every tier
+    unpriced, which is what the guard then is."""
+    return sorted(fn for fn, status in _model_status.items()
+                  if status.get("model") and status["model"] not in _model_pricing)
 
 
 def rebuild_function_models() -> None:

@@ -37,7 +37,7 @@ class Workflow(Base):
     risk_level: Mapped[str | None] = mapped_column(String(20), nullable=True)
     iteration: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime, default=lambda: datetime.now(timezone.utc)
+        DateTime, default=lambda: datetime.now(timezone.utc), index=True
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime,
@@ -56,7 +56,7 @@ class Workflow(Base):
     unreconciled_liability: Mapped[float] = mapped_column(Float, default=0.0)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     user_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("users.id"), nullable=True
+        Integer, ForeignKey("users.id"), nullable=True, index=True
     )
 
     phases: Mapped[list[PhaseResult]] = relationship(
@@ -68,7 +68,8 @@ class PhaseResult(Base):
     __tablename__ = "phase_results"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    workflow_id: Mapped[int] = mapped_column(ForeignKey("workflows.id"), nullable=False)
+    workflow_id: Mapped[int] = mapped_column(ForeignKey("workflows.id"), nullable=False,
+                                             index=True)
     phase: Mapped[str] = mapped_column(String(20), nullable=False)
     iteration: Mapped[int] = mapped_column(Integer, default=1)
     verdict_json: Mapped[str] = mapped_column(Text, nullable=False)

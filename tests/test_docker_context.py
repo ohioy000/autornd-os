@@ -56,3 +56,23 @@ class TestTheImageDoesNotCarryTheKey:
         list of paths this guard would stop meaning anything."""
         assert "COPY . ." in (ROOT / "Dockerfile").read_text(encoding="utf-8")
         assert IGNORE.is_file()
+
+
+class TestTheImageRunsAsItsOwnAccount:
+    """Audit of 2026-12-06 (F8): the image ran the server as root and told the
+    orchestrator nothing about its health. Built and booted on the audit machine:
+    id reads uid=10001(autornd), the SQLite file and its WAL files are written
+    under /app, and docker inspect reads healthy."""
+
+    DOCKERFILE = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+
+    def test_the_last_user_is_not_root(self):
+        users = [line.split()[1] for line in self.DOCKERFILE.splitlines()
+                 if line.startswith("USER ")]
+        assert users and users[-1] not in ("root", "0"), users
+
+    def test_the_account_owns_the_folder_it_writes(self):
+        assert "chown -R autornd:autornd /app" in self.DOCKERFILE
+
+    def test_it_declares_a_health_check_on_the_health_route(self):
+        assert "HEALTHCHECK" in self.DOCKERFILE and "/api/health" in self.DOCKERFILE

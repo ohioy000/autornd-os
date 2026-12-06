@@ -350,6 +350,16 @@ class Settings(BaseSettings):
     # runs, still inside 0.50.
     run_spend_ceiling_usd: float = 0.50
 
+    # Audit of 2026-12-06 (F4), on the owner's word: a call to a model the
+    # catalogue cannot price is made blind — the ceiling cannot reserve its
+    # worst case, so the run can pass the ceiling by one whole call before the
+    # booking stops it. /api/health lists such tiers as unpriced_models. With
+    # this on, an API run refuses a blind call before it is made and ends
+    # blocked, naming the tier. Off by default, which is how runs behaved
+    # before; a tier no catalogue prices (a reranker, often) then stops any run
+    # that reaches it. The owner's choice, in .env (G-3).
+    refuse_unpriced_calls: bool = False
+
     # Ruling D45 (6): how many API runs may be in flight at once. A per-run
     # ceiling bounds one run, not a caller who submits many. Measured
     # 2026-10-02: the owner runs one workflow at a time, and two leave room

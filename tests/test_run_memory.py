@@ -168,3 +168,42 @@ class TestTheApiAsksForIt:
         from autornd.api.routes import WorkflowRequest
         assert WorkflowRequest(request="x").build_on_previous is False
         assert WorkflowRequest(request="x", build_on_previous=True).build_on_previous is True
+
+
+class TestAnAnswerIsNeverOverwrittenOrShownToAnotherAccount:
+    """Audit of 2026-12-06 (F6)."""
+
+    def test_a_recreated_database_does_not_overwrite_an_earlier_answer(self, _memory):
+        """Run ids restart at 1 when a database is recreated; run-1.json from an
+        unrelated earlier run was overwritten and its answer lost."""
+        first = run_memory.save(REQUEST, 1, "blocked", None, 0.0, {**VERDICT, "summary": "OLD"})
+        second = run_memory.save(REQUEST, 1, "blocked", None, 0.0, {**VERDICT, "summary": "NEW"})
+        assert first != second and first.exists() and second.exists()
+        assert json.loads(first.read_text())["verdict"]["summary"] == "OLD"
+        note = run_memory.prior_attempts_note(REQUEST)
+        assert "OLD" in note and "NEW" in note
+        assert note.index("NEW") < note.index("OLD"), "newest by when it was saved, not by id"
+
+    def test_an_account_is_shown_only_its_own_answers(self):
+        run_memory.save(REQUEST, 1, "blocked", None, 0.0, {**VERDICT, "summary": "ALICE"}, user_id=1)
+        run_memory.save(REQUEST, 2, "blocked", None, 0.0, {**VERDICT, "summary": "NOBODY"})
+        assert "ALICE" in run_memory.note_if_asked(REQUEST, True, 1)
+        assert "ALICE" not in run_memory.note_if_asked(REQUEST, True, 2)
+        assert "ALICE" not in run_memory.note_if_asked(REQUEST, True, None)
+        assert "NOBODY" not in run_memory.note_if_asked(REQUEST, True, 1)
+
+    def test_a_caller_with_no_account_keeps_the_key_it_always_had(self):
+        import hashlib
+
+        assert run_memory.request_key(REQUEST) == hashlib.sha256(
+            REQUEST.encode("utf-8")).hexdigest()[:16]
+
+    def test_a_long_attempt_is_shortened_and_still_parses(self, monkeypatch):
+        monkeypatch.setattr(run_memory, "ATTEMPT_CHARS", 1000)
+        run_memory.save(REQUEST, 1, "blocked", None, 0.0, {**VERDICT, "summary": "y" * 5000})
+        note = run_memory.prior_attempts_note(REQUEST)
+        body = note[note.index("{"):]
+        assert json.loads(body)["verdict"]["summary"].endswith("[cut for length]")
+
+    def test_the_repository_root_holds_pyproject(self):
+        assert (run_memory.REPO_ROOT / "pyproject.toml").exists()

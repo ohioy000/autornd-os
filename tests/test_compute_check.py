@@ -55,6 +55,49 @@ class TestTheProgramRunsShutIn:
         assert ran.outcome == "held", ran.output
 
 
+@needs_isolation
+@pytest.mark.asyncio
+class TestTheProgramSeesNoneOfTheServersFiles:
+    """Audit of 2026-12-06 (F2), on the owner's word. The network namespace hid the
+    network and nothing else: the program could read the server's .env, and its
+    output is kept in the record and returned by the API."""
+
+    async def test_a_file_of_the_server_cannot_be_read(self, tmp_path):
+        secret = tmp_path / "server.env"
+        secret.write_text("OPENROUTER_API_KEY=sk-not-a-real-key\n", encoding="utf-8")
+        ran = await run_isolated(f"cat {secret} && exit 0 || exit 1", seconds=20)
+        assert ran.outcome == "failed", ran.output
+        assert "sk-not-a-real-key" not in ran.output
+
+    async def test_the_tree_it_sees_is_its_own(self):
+        ran = await run_isolated(
+            '[ -z "$(ls -A / | grep -vxE \'bin|dev|etc|lib|lib32|lib64|libx32|proc|sbin|tmp|usr|work\')" ] '
+            '&& [ ! -e /home ] && [ ! -e /root ] && exit 0 || { ls -A /; exit 1; }', seconds=20)
+        assert ran.outcome == "held", ran.output
+
+    async def test_the_system_it_borrows_is_read_only_and_cannot_be_remounted(self):
+        ran = await run_isolated(
+            "touch /usr/autornd-probe 2>/dev/null && exit 1; "
+            "mount -o remount,rw /usr 2>/dev/null && exit 1; exit 0", seconds=20)
+        assert ran.outcome == "held", ran.output
+
+    async def test_it_sees_only_its_own_processes(self):
+        ran = await run_isolated(
+            '[ "$(ls /proc | grep -cE \'^[0-9]+$\')" -lt 10 ] && exit 0 || exit 1', seconds=20)
+        assert ran.outcome == "held", ran.output
+
+
+    async def test_tmp_and_shared_memory_work_as_they_did(self):
+        """A script that writes a helper to /tmp, or a Python program that uses
+        multiprocessing (which needs /dev/shm), runs as it did with the host's."""
+        ran = await run_isolated(
+            "printf 'print(6*7)\\n' > /tmp/helper.py && [ \"$(python3 /tmp/helper.py)\" = 42 ] && "
+            "head -c 20000000 /dev/zero > /tmp/big && "
+            "python3 -c 'from multiprocessing import Pool; "
+            "assert Pool(2).map(abs, [-1, -2]) == [1, 2]' && exit 0 || exit 1", seconds=60)
+        assert ran.outcome == "held", ran.output
+
+
 @pytest.mark.asyncio
 class TestNothingRunsWithoutIsolation:
     async def test_no_namespace_means_no_program_is_run(self, monkeypatch, tmp_path):

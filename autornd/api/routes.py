@@ -10,8 +10,9 @@ import re
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, ValidationError
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -24,7 +25,7 @@ from autornd.engine.workflow import (
 )
 from autornd.graph import checks
 from autornd.models.workflow import PhaseResult, Workflow, WorkflowStatus
-from autornd.routing.openrouter import OpenRouterClient
+from autornd.routing.openrouter import BudgetExceeded, OpenRouterClient
 from autornd.routing.pins import tier_model
 
 router = APIRouter(prefix="/api")
@@ -109,6 +110,7 @@ def _bound_client(premium_limit: float | None = None) -> OpenRouterClient:
     model, on top of what the rest of the run may spend."""
     client = OpenRouterClient()
     client.spend_ceiling = settings.run_spend_ceiling_usd
+    client.refuse_unpriced = settings.refuse_unpriced_calls
     if premium_limit is not None:
         client.premium_limit = premium_limit
         client.spend_ceiling = (client.spend_ceiling or 0.0) + premium_limit
@@ -166,25 +168,64 @@ async def register(body: RegisterRequest, session: AsyncSession = Depends(get_se
     user = User(
         username=body.username,
         email=body.email,
-        password_hash=hash_password(body.password),
+        password_hash=await asyncio.to_thread(hash_password, body.password),
     )
     session.add(user)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        # Audit of 2026-12-06 (F9): the check above and this insert are two
+        # steps, so two registrations of one name at once both passed the check
+        # and the second answered 500 from the unique constraint.
+        await session.rollback()
+        raise HTTPException(409, "Username or email already taken") from None
     await session.refresh(user)
 
     token = create_token(user.id, user.username)
     return {"data": {"id": user.id, "username": user.username, "token": token}}
 
 
+_login_throttle = None
+
+
+def _throttle():
+    global _login_throttle
+    if _login_throttle is None:
+        from autornd.api.auth import LoginThrottle
+        _login_throttle = LoginThrottle()
+    return _login_throttle
+
+
 @router.post("/auth/login")
-async def login(body: LoginRequest, session: AsyncSession = Depends(get_session)):
-    from autornd.api.auth import create_token, verify_password
+async def login(body: LoginRequest, request: Request,
+                session: AsyncSession = Depends(get_session)):
+    import time
+
+    from autornd.api.auth import (_NO_ACCOUNT_HASH, create_token, hash_password,
+                                  needs_rehash, verify_password)
     from autornd.models.user import User
+
+    key = ((request.client.host if request.client else "") or "", body.username.lower())
+    now = time.monotonic()
+    wait = _throttle().retry_after(key, now)
+    if wait is not None:
+        raise HTTPException(
+            429, f"Too many failed logins for this account from this address; "
+                 f"try again in {wait} seconds.")
 
     result = await session.execute(select(User).where(User.username == body.username))
     user = result.scalar_one_or_none()
-    if not user or not verify_password(body.password, user.password_hash):
+    # An unknown name is checked against a hash no password matches, so it takes
+    # as long as a real one (audit of 2026-12-06, F9).
+    stored = user.password_hash if user else _NO_ACCOUNT_HASH
+    good = await asyncio.to_thread(verify_password, body.password, stored)
+    if not user or not good:
+        _throttle().failed(key, now)
         raise HTTPException(401, "Invalid username or password")
+    _throttle().succeeded(key)
+    if needs_rehash(user.password_hash):
+        user.password_hash = await asyncio.to_thread(hash_password, body.password)
+        await session.commit()
 
     token = create_token(user.id, user.username)
     return {"data": {"id": user.id, "username": user.username, "token": token}}
@@ -1217,7 +1258,15 @@ async def run_doublecheck_endpoint(
     if not impl_data:
         raise HTTPException(400, "Workflow missing implement phase")
 
-    implement = ImplementVerdict(**impl_data)
+    # Audit of 2026-12-06 (F12): a stored answer this release's verdict cannot
+    # read (a row written by an older release, or a partial record) raised a
+    # ValidationError here and answered 500.
+    try:
+        implement = ImplementVerdict(**impl_data)
+    except (ValidationError, TypeError):
+        raise HTTPException(
+            400, "This run's stored answer cannot be read as an implementation "
+                 "verdict, so there is nothing to double check.") from None
 
     # Ruling D47 (2): the doublecheck can spend, so it passes the same run
     # gate as the submit paths and counts against max_concurrent_runs — no
@@ -1233,6 +1282,15 @@ async def run_doublecheck_endpoint(
             verdict, response = await run_doublecheck(
                 client, workflow.request, implement,
             )
+        except BudgetExceeded as exc:
+            # Audit of 2026-12-06 (F12): a spend stop answered 500 through the
+            # catch-all, and what the stopped call had already booked never
+            # reached the run's cost. It is booked, and the caller told why.
+            if client.spend:
+                workflow.total_cost += client.spend
+                await session.commit()
+            raise HTTPException(
+                400, f"The double check was not run to the end: {exc}") from None
         finally:
             await client.close()
 
@@ -1383,6 +1441,7 @@ async def update_settings(body: SettingsUpdate, request: Request):
     profile = None
     if updates.get("autornd_profile") and updates["autornd_profile"] != settings.autornd_profile:
         profile = _named_profile(updates["autornd_profile"])  # before anything is stored
+        _refuse_profile_change_mid_run()
     for key, val in updates.items():
         if key == "autornd_profile" and val != settings.autornd_profile:
             profile_changed = True
@@ -1403,7 +1462,7 @@ async def update_settings(body: SettingsUpdate, request: Request):
 @router.get("/health")
 async def health():
     from autornd.config import settings
-    from autornd.routing.openrouter import get_model_status
+    from autornd.routing.openrouter import get_model_status, unpriced_tiers
 
     model_status = get_model_status()
     # `None` means the catalogue check itself failed — that is a degraded state,
@@ -1423,6 +1482,10 @@ async def health():
         # The catalogue is public, so the models can read as available with
         # no key to call them with (API audit of 2026-11-16).
         "provider_key_configured": bool(settings.openrouter_api_key.strip()),
+        # Audit of 2026-12-06 (F4): the tiers the spend guard is blind for, and
+        # whether an API run refuses a call to one rather than making it.
+        "unpriced_models": unpriced_tiers(),
+        "refuse_unpriced_calls": settings.refuse_unpriced_calls,
         "models": model_status,
     }
 
@@ -1439,6 +1502,18 @@ async def get_profiles():
     }
 
 
+def _refuse_profile_change_mid_run() -> None:
+    """Audit of 2026-12-06 (F5), on the owner's word: a profile switch rewrites every
+    specialist prompt for every run in flight, so a run measured across one ran half
+    on each profile and nothing recorded it. While any API run is in flight the switch
+    is refused, and nothing is stored."""
+    if _run_gate.count():
+        raise HTTPException(
+            409, f"{_run_gate.count()} run(s) are in flight, and a profile switch "
+                 "would change their prompts part way through. Switch when they "
+                 "have finished.")
+
+
 @router.post("/profiles/{name}")
 async def switch_profile(name: str, request: Request):
     from autornd.profiles import set_profile
@@ -1451,6 +1526,7 @@ async def switch_profile(name: str, request: Request):
             403, "Switching profiles is for loopback callers only; set "
                  "AUTORND_PROFILE in .env or use this machine.")
     profile = _named_profile(name)
+    _refuse_profile_change_mid_run()
     set_profile(profile)
     reload_specialists()
     return {"data": {"active": profile.name}}

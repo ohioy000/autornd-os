@@ -2,7 +2,7 @@
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-2924%20passing-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-2963%20passing-brightgreen.svg)](#testing)
 
 **A harness that lets low-cost models answer precise expert questions, shows what each answer rested on, and says honestly what it checked.**
 
@@ -216,7 +216,7 @@ Each step is routed to a tier named by its job. You set one model per tier.
 | **Recompute** | the three blind samples of the recompute vote. They run only when the decision tier is set as well and the `needs_calculation` switch routes yes. Otherwise the step records a skip, and the vote reads a skip as skipped, never as passed |
 | **Reader** | small, fast models that read the long pages a lookup fetched, many stretches at once, and copy back the words that bear on the question. Each copied passage is checked against the page and dropped if it is not there; nothing is summarised. Empty, a lookup hands on the stretches chosen by shared words alone |
 | **Decision** | a decision model, which returns typed answers with probabilities and no text. It answers the decision switches. Empty, no switch is asked and the recompute step never runs |
-| **Check** | for a mathematics answer in `answer-and-recompute`, writes a program from the question and the answer that tests the answer's claims; the harness runs it with no network, in a temporary folder, under a time and memory cap. It runs only when `COMPUTE_CHECK_ENABLED` is set as well, since it runs model-written code on the server. A program that finds a claim false puts a caution on the delivery; it never blocks. Empty, the step records a skip |
+| **Check** | for a mathematics answer in `answer-and-recompute`, writes a program from the question and the answer that tests the answer's claims; the harness runs it with no network and none of the server's files (its own root of read-only system binds and a temporary folder), under a time and memory cap; where that cannot be built it does not run. It runs only when `COMPUTE_CHECK_ENABLED` is set as well, since it runs model-written code on the server. A program that finds a claim false puts a caution on the delivery; it never blocks. Empty, the step records a skip |
 
 So `MODEL_DECISION` alone turns on the switches, and `MODEL_DECISION` with `MODEL_RECOMPUTE` turns on the recompute vote for calculations. The decision tier needs a model served on the provider's decisions route, not a chat model.
 
@@ -272,7 +272,7 @@ The workflows that ship, one file each in `workflows/` (`tests/test_docs.py` che
 | Workflow | Shape |
 |---|---|
 | `answer-and-recompute` | the default, described under [What It Does](#what-it-does). Offered |
-| `mathematics` | `answer-and-recompute` with the answer written by `applied_mathematician`, named outright, on the premium tier, and no recompute: blind samples cannot re-prove a theorem, and a vote that disagrees on a claimed ask would block it. A request that names no workflow runs it when triage's first domain is mathematics (see below). Offered |
+| `mathematics` | `answer-and-recompute` with the answer written by `applied_mathematician`, named outright, on the premium tier. A request that names no workflow runs it when triage's first domain is mathematics (see below). Offered |
 | `verify-first` | no plan: the asks, one answer, the free checks and one judge. One revision if the judge names a failed ask, escalated if the dissent survives. Offered |
 | `lean` | a plan, a build loop with validate, the cut-off gate, then one review. No feasibility review, no domain review and no escalation autopsy: a loop that does not converge ends `escalated`. Offered |
 | `full-team` | the full team: plan, feasibility, a build loop with domain review and judges, review with rework, an escalation autopsy, and an independent pass on work that cannot be recalled. Offered |

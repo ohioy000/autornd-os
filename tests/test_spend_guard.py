@@ -545,3 +545,63 @@ class TestAFailedCallBooksItsOwnWorstCase:
         assert client.reserved == pytest.approx(0.06, abs=1e-6)
         await big
         assert client.spend == pytest.approx(0.06, abs=1e-6)
+
+
+class TestAnUnpricedCallCanBeRefused:
+    """Audit of 2026-12-06 (F4), on the owner's word: a call the catalogue cannot
+    price is made blind, so a run could pass its ceiling by one whole call before
+    the booking stopped it. REFUSE_UNPRICED_CALLS lets the owner refuse such a call
+    before it is made; /api/health names the tiers it would apply to."""
+
+    async def test_with_the_switch_on_a_blind_call_is_never_made(self, rates):
+        from autornd.routing.openrouter import UnpricedCallRefused
+
+        requests: list = []
+        client = _client(requests)
+        client.spend_ceiling = 0.08
+        client.refuse_unpriced = True
+        with pytest.raises(UnpricedCallRefused) as refused:
+            await client.chat("escalation", "sys", "user", max_tokens=10_000)
+        assert requests == []
+        assert isinstance(refused.value, BudgetExceeded)
+        assert refused.value.function == "escalation"
+        assert client.spend == 0.0 and client.reserved == 0.0
+        assert "REFUSE_UNPRICED_CALLS" in str(refused.value)
+
+    async def test_a_priced_call_still_goes_with_the_switch_on(self, rates):
+        requests: list = []
+        client = _client(requests)
+        rates[client.get_model("escalation")] = (1e-6, 1e-6)
+        client.spend_ceiling = 0.08
+        client.refuse_unpriced = True
+        await client.chat("escalation", "sys", "user", max_tokens=1000)
+        assert len(requests) == 1
+
+    def test_the_api_client_takes_the_switch_from_settings(self, monkeypatch):
+        from autornd.api import routes
+        from autornd.config import settings
+
+        monkeypatch.setattr(settings, "refuse_unpriced_calls", True)
+        assert routes._bound_client().refuse_unpriced is True
+        monkeypatch.setattr(settings, "refuse_unpriced_calls", False)
+        assert routes._bound_client().refuse_unpriced is False
+
+    async def test_health_names_the_tiers_the_guard_is_blind_for(self, rates, monkeypatch, api_client):
+        rates["vendor/priced"] = (1e-6, 1e-6)
+        monkeypatch.setattr(openrouter, "_model_status", {
+            "triage": {"model": "vendor/priced", "available": True},
+            "ranker": {"model": "vendor/reranker", "available": True}})
+        body = (await api_client.get("/api/health")).json()
+        assert body["unpriced_models"] == ["ranker"]
+        assert body["refuse_unpriced_calls"] is False
+
+
+class TestChatJsonNeedsAnAttempt:
+    async def test_no_attempt_is_a_plain_error_not_raise_none(self):
+        """Audit of 2026-12-06: max_retries=0 skipped the loop and raised None (a
+        TypeError naming nothing). Nothing is sent either way."""
+        requests: list = []
+        client = _client(requests)
+        with pytest.raises(ValueError, match="at least one attempt"):
+            await client.chat_json("triage", "sys", "user", max_retries=0)
+        assert requests == []

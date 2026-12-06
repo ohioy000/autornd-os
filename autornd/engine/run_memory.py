@@ -41,7 +41,17 @@ logger = logging.getLogger(__name__)
 ATTEMPTS_SHOWN = 3
 ATTEMPT_CHARS = 60_000
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+def _repository_root() -> Path:
+    """The checkout, when this runs from one; else the folder the server was started in.
+
+    Audit of 2026-12-06 (F6): `parents[2]` is the repository only for an editable
+    install, which is how the Dockerfile installs. A plain `pip install .` put it
+    in site-packages, and answers were written there."""
+    here = Path(__file__).resolve().parents[2]
+    return here if (here / "pyproject.toml").exists() else Path.cwd()
+
+
+REPO_ROOT = _repository_root()
 
 
 def memory_dir() -> Path:
@@ -50,9 +60,16 @@ def memory_dir() -> Path:
     return folder if folder.is_absolute() else REPO_ROOT / folder
 
 
-def request_key(request: str) -> str:
-    """The folder name for a request: its whole text's hash, so only an identical request matches."""
-    return hashlib.sha256(request.encode("utf-8")).hexdigest()[:16]
+def request_key(request: str, user_id: int | None = None) -> str:
+    """The folder name for a request: its whole text's hash, so only an identical request matches.
+
+    Audit of 2026-12-06 (F6), on the owner's word: an account's answers are its own.
+    The key was the request alone, so a second account sending the same words with
+    build_on_previous was shown the first one's answers. A caller with no account
+    (the owner's API key, or loopback with none set) keeps the key it always had, so
+    the answers already kept are still found."""
+    text = request if user_id is None else f"{request}\0user:{user_id}"
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def answer_of(state: Any) -> dict[str, Any] | None:
@@ -66,14 +83,22 @@ def answer_of(state: Any) -> dict[str, Any] | None:
 
 
 def save(request: str, run_id: int, status: str, error: str | None, cost: float,
-         verdict: dict[str, Any] | None) -> Path | None:
+         verdict: dict[str, Any] | None, user_id: int | None = None) -> Path | None:
     """Write one run's answer. Returns the file, or None when nothing was written."""
     if not settings.run_memory_enabled or not verdict:
         return None
     try:
-        folder = memory_dir() / request_key(request)
+        folder = memory_dir() / request_key(request, user_id)
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"run-{run_id}.json"
+        # Audit of 2026-12-06 (F6): the id is the database's, and a recreated
+        # database counts from 1 again, so run-1.json was overwritten by an
+        # unrelated later run and the earlier answer was lost. A name taken is
+        # never reused.
+        copy = 1
+        while path.exists():
+            path = folder / f"run-{run_id}-{copy}.json"
+            copy += 1
         record = {
             "run_id": run_id,
             "status": status,
@@ -89,9 +114,9 @@ def save(request: str, run_id: int, status: str, error: str | None, cost: float,
         return None
 
 
-def load(request: str) -> list[dict[str, Any]]:
+def load(request: str, user_id: int | None = None) -> list[dict[str, Any]]:
     """The earlier attempts at this exact request, newest first."""
-    folder = memory_dir() / request_key(request)
+    folder = memory_dir() / request_key(request, user_id)
     if not folder.is_dir():
         return []
     records: list[dict[str, Any]] = []
@@ -103,20 +128,42 @@ def load(request: str) -> list[dict[str, Any]]:
             continue
         if isinstance(record, dict) and isinstance(record.get("verdict"), dict):
             records.append(record)
-    records.sort(key=lambda r: r.get("run_id") or 0, reverse=True)
+    # Newest by when it was saved, not by run id: ids restart when a database is
+    # recreated, and then a bigger id is an older answer.
+    records.sort(key=lambda r: (str(r.get("saved_at") or ""), r.get("run_id") or 0),
+                 reverse=True)
     return records
 
 
-def prior_attempts_note(request: str) -> str:
+def _fit(record: dict[str, Any]) -> str:
+    """One attempt as JSON no longer than ATTEMPT_CHARS, and still valid JSON.
+
+    Audit of 2026-12-06 (F6): the body was cut by slicing the text, which could end
+    inside a string and hand the model a record that does not parse. The longest
+    text field is shortened instead, with the cut said in the text."""
+    body = json.dumps(record, indent=1, ensure_ascii=False)
+    verdict = dict(record["verdict"])
+    shown = {**record, "verdict": verdict}
+    while len(body) > ATTEMPT_CHARS:
+        longest = max((k for k, v in verdict.items() if isinstance(v, str) and len(v) > 200),
+                      key=lambda k: len(verdict[k]), default=None)
+        if longest is None:
+            return body[:ATTEMPT_CHARS]
+        verdict[longest] = verdict[longest][:len(verdict[longest]) // 2] + " [cut for length]"
+        body = json.dumps(shown, indent=1, ensure_ascii=False)
+    return body
+
+
+def prior_attempts_note(request: str, user_id: int | None = None) -> str:
     """The text a rerun's implement prompt gets: the earlier attempts' JSON, or "" when none."""
     shown: list[str] = []
     used = 0
-    for record in load(request)[:ATTEMPTS_SHOWN]:
-        body = json.dumps({"run": record.get("run_id"), "status": record.get("status"),
-                           "verdict": record["verdict"]}, indent=1, ensure_ascii=False)
+    for record in load(request, user_id)[:ATTEMPTS_SHOWN]:
+        body = _fit({"run": record.get("run_id"), "status": record.get("status"),
+                     "verdict": record["verdict"]})
         if shown and used + len(body) > ATTEMPT_CHARS:
             break
-        shown.append(body[:ATTEMPT_CHARS])
+        shown.append(body)
         used += len(body)
     if not shown:
         return ""
@@ -128,6 +175,6 @@ def prior_attempts_note(request: str) -> str:
         "if one of them was wrong.\n\n" + "\n\n".join(shown))
 
 
-def note_if_asked(request: str, build_on_previous: bool) -> str:
+def note_if_asked(request: str, build_on_previous: bool, user_id: int | None = None) -> str:
     """The note only when the caller opted in; a run that did not ask sees no earlier answer."""
-    return prior_attempts_note(request) if build_on_previous else ""
+    return prior_attempts_note(request, user_id) if build_on_previous else ""

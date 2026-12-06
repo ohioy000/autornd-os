@@ -469,3 +469,44 @@ class TestASkippedIndependentCheckRecordsNoShip:
         assert state.status == "blocked"
         assert "Independent check: do not ship" in state.reason
         assert "R7 value contradicts the schematic" in state.reason
+
+
+class TestACancelledRunEndsItsRow:
+    """Audit of 2026-12-06 (F3). CancelledError is not an Exception, so a run
+    cancelled mid-call (a synchronous caller disconnecting, the server stopping)
+    skipped the terminal write: the row stayed `pending`, with no error and none
+    of its spend recorded, until a restart's sweep ended it as blocked."""
+
+    @pytest.mark.asyncio
+    async def test_the_row_ends_blocked_with_its_spend_and_a_reason(self, db_session):
+        import asyncio
+
+        from sqlalchemy import select
+
+        from autornd.models.workflow import Workflow
+
+        client = OpenRouterClient(api_key="test")
+        started = asyncio.Event()
+
+        async def _hang(function, system_prompt, user_message, **kwargs):
+            # Billed before it hangs, as a call that dispatched and was cut off
+            # would be: the spend must reach the row.
+            client._account(function, 0.0123)
+            started.set()
+            await asyncio.sleep(3600)
+
+        client.chat_json = AsyncMock(side_effect=_hang)
+        seal_double(client)
+        client.close = AsyncMock()
+
+        task = asyncio.create_task(
+            WorkflowEngine(client, db_session).execute("Redesign the sleep state machine"))
+        await asyncio.wait_for(started.wait(), 10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        row = (await db_session.execute(select(Workflow))).scalar_one()
+        assert row.status == WorkflowStatus.BLOCKED
+        assert "cancelled" in row.error
+        assert row.total_cost == pytest.approx(0.0123)

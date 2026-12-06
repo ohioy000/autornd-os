@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -23,12 +24,26 @@ _PUBLIC_PATHS = {"/", "/api/health", "/api/auth/register", "/api/auth/login"}
 # 'testclient' as its host; it is deliberately NOT accepted here: a test that
 # wants remote-caller behaviour passes a client host, and the rule is never
 # widened to make a test pass.
-_LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+
+def _loopback_name(host: str) -> bool:
+    """Is `host` a name for this machine: `localhost`, or a loopback IP literal?
+
+    Audit of 2026-12-06 (F1): the test was `host.startswith("127.")`, a string
+    prefix, so `127.attacker.example` passed as local and the rebinding fix of
+    2026-12-02 (S6-1) could be walked around by any name that began 127. An
+    address is decided by parsing it, never by how its text begins."""
+    host = host.strip().lower().rstrip(".")
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.split("%", 1)[0]).is_loopback
+    except ValueError:
+        return False
 
 
 def _is_loopback(request: Request) -> bool:
     host = (request.client.host if request.client else "") or ""
-    return host in _LOOPBACK_HOSTS or host.startswith("127.")
+    return _loopback_name(host)
 
 
 def _named_locally(request: Request) -> bool:
@@ -45,7 +60,7 @@ def _named_locally(request: Request) -> bool:
         host = host[1:].split("]", 1)[0]
     elif host.count(":") == 1:
         host = host.split(":", 1)[0]
-    return host in _LOOPBACK_HOSTS or host.startswith("127.")
+    return _loopback_name(host)
 
 
 def _is_local_caller(request: Request) -> bool:
@@ -82,20 +97,108 @@ def _get_jwt_secret() -> str:
     return _jwt_secret
 
 
-def hash_password(password: str) -> str:
+# PBKDF2-SHA256 work factor. Audit of 2026-12-06 (F9): 260,000 was below the
+# 600,000 OWASP's password storage guidance gives for PBKDF2-HMAC-SHA256; 600,000
+# took about 75 ms on the audit machine, run off the event loop. The count is
+# stored in the hash, so it can be raised again without stranding an account.
+PBKDF2_ITERATIONS = 600_000
+# Hashes written before the count was stored are "salt:dk" at this count; they
+# still verify, and are rewritten at the current count on the next good login.
+_LEGACY_ITERATIONS = 260_000
+_SCHEME = "pbkdf2_sha256"
+
+
+def hash_password(password: str, iterations: int = PBKDF2_ITERATIONS) -> str:
     salt = os.urandom(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 260_000)
-    return salt.hex() + ":" + dk.hex()
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, iterations)
+    return f"{_SCHEME}${iterations}${salt.hex()}${dk.hex()}"
+
+
+def _parts(hashed: str) -> tuple[int, bytes, str]:
+    if hashed.startswith(_SCHEME + "$"):
+        _, iterations, salt_hex, dk_hex = hashed.split("$", 3)
+        return int(iterations), bytes.fromhex(salt_hex), dk_hex
+    salt_hex, dk_hex = hashed.split(":", 1)
+    return _LEGACY_ITERATIONS, bytes.fromhex(salt_hex), dk_hex
 
 
 def verify_password(password: str, hashed: str) -> bool:
     try:
-        salt_hex, dk_hex = hashed.split(":", 1)
-        salt = bytes.fromhex(salt_hex)
-        dk = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 260_000)
+        iterations, salt, dk_hex = _parts(hashed)
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, iterations)
         return secrets.compare_digest(dk.hex(), dk_hex)
     except (ValueError, TypeError):
         return False
+
+
+def needs_rehash(hashed: str) -> bool:
+    """Was this hash written at a lower work factor than the current one?"""
+    try:
+        return _parts(hashed)[0] < PBKDF2_ITERATIONS
+    except (ValueError, TypeError):
+        return False
+
+
+# A hash no password matches, checked when the username is unknown so that a
+# login for a missing account takes as long as one for a real account. Before
+# this, an unknown name skipped the hash and answered measurably sooner, which
+# told a caller which accounts exist (audit of 2026-12-06, F9).
+_NO_ACCOUNT_HASH = hash_password(secrets.token_hex(16))
+
+
+class LoginThrottle:
+    """Refuse a login after repeated failures for one name from one address.
+
+    Audit of 2026-12-06 (F9): login was public and unthrottled, so a password
+    could be guessed at the rate the server answers. Chosen, not measured: five
+    failures in fifteen minutes lock that name from that address until the
+    window has passed; a good login clears the count. In memory, like the run
+    gate: one server process (main.py, end_stranded_runs)."""
+
+    FAILURES = 5
+    WINDOW_SECONDS = 15 * 60
+    # The most name-and-address pairs kept at once. Login is public, so a caller
+    # sending a new name with every request would otherwise grow the table
+    # without end. Past this, pairs whose last failure has left the window are
+    # dropped, then the longest quiet. Chosen, not measured: at about 75 ms of
+    # hashing a failure, filling it takes a caller some 12 minutes of one core.
+    MAX_KEYS = 10_000
+
+    def __init__(self) -> None:
+        self._failures: dict[tuple[str, str], list[float]] = {}
+
+    def _recent(self, key: tuple[str, str], now: float) -> list[float]:
+        kept = [t for t in self._failures.get(key, []) if now - t < self.WINDOW_SECONDS]
+        if kept:
+            self._failures[key] = kept
+        else:
+            self._failures.pop(key, None)
+        return kept
+
+    def retry_after(self, key: tuple[str, str], now: float) -> int | None:
+        """Seconds until this key may try again, or None when it may now."""
+        recent = self._recent(key, now)
+        if len(recent) < self.FAILURES:
+            return None
+        return max(1, int(self.WINDOW_SECONDS - (now - recent[0])) + 1)
+
+    def failed(self, key: tuple[str, str], now: float) -> None:
+        self._failures.setdefault(key, []).append(now)
+        if len(self._failures) > self.MAX_KEYS:
+            self._sweep(now)
+
+    def _sweep(self, now: float) -> None:
+        for stale in [k for k, times in self._failures.items()
+                      if now - times[-1] >= self.WINDOW_SECONDS]:
+            del self._failures[stale]
+        excess = len(self._failures) - self.MAX_KEYS
+        if excess > 0:
+            quietest = sorted(self._failures, key=lambda k: self._failures[k][-1])
+            for k in quietest[:excess]:
+                del self._failures[k]
+
+    def succeeded(self, key: tuple[str, str]) -> None:
+        self._failures.pop(key, None)
 
 
 def create_token(user_id: int, username: str) -> str:
