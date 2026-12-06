@@ -2,9 +2,10 @@ name: mathematics
 description: >
   The mathematics domain's own workflow (owner's rulings of
   2026-12-05: each domain gets its own wiring). It is
-  answer-and-recompute node for node, with one difference: the
-  answer is written by applied_mathematician, named outright,
-  on the premium tier, not by whichever role triage staffed.
+  answer-and-recompute with two differences: the answer is
+  written by applied_mathematician, named outright, on the
+  premium tier, not by whichever role triage staffed; and there
+  is no recompute (owner's ruling, 2026-12-05).
   Run 47 (2026-12-05) is why: triage named the mathematics domain
   and an invented role, research_mathematician, which led as a
   generalist on the engineering tier and burned three 32,768-
@@ -179,47 +180,13 @@ nodes:
       implementation: implement.summary
     depends_on: [implement]
 
-  # ── recompute ────────────────────────────────────────────────────
-  # Three blind samples on the recompute tier, each one a separate
-  # call, each recomputing the anchored asks of kind value and
-  # verdict from the request and the grounding alone. No sample
-  # sees the answer, its results, the plan or another sample's
-  # output. When the recompute tier is not configured the node
-  # skips and records the skip; the vote reads a skip as skipped,
-  # never as passed.
-  - id: recompute
-    kind: ai
-    tier: recompute
-    prompt: recompute
-    schema: RecomputeVerdict
-    # Advisory (ARCH-20261021-124): if the recompute raises, or the
-    # watchdog cuts or refuses it, it stores its skip and the run goes
-    # on. The run's status is decided without it (D53 §2 (5)).
-    advisory: true
-    args:
-      samples: 3
-      # Owner's ruling of 2026-11-16: off by default, kept for calculations.
-      # The samples run only when this switch routes yes; on any other route
-      # the node records a skip, as it does with no recompute tier.
-      when_switch: needs_calculation
-    max_tokens: recompute_max_tokens    # a full calculation, not a verdict — plan-sized
-    depends_on: [consistency, answer_end_gate]
-
-  # The vote. A note, never a gate: it never blocks, routes or
-  # revises, and the run's status is decided without it. A flag is
-  # recorded in the run's outputs and in the delivery the API
-  # returns, and nothing reads it.
-  - id: recompute_vote
-    kind: check
-    check: recompute_vote
-    args:
-      results: implement.results
-      samples: recompute.samples
-      asks: asks_anchored.anchored
-      request: request
-      skipped: recompute.skipped
-      reason: recompute.reason
-    depends_on: [recompute]
+  # Owner's ruling of 2026-12-05: no recompute in the mathematics
+  # workflow. Three blind samples cannot re-prove a theorem: on run 51
+  # all three answered "unresolved" or "not established" to a question
+  # the answer proved, and under the three-outcome rule a vote that
+  # disagrees on a claimed ask blocks the run. The recompute, its vote,
+  # and the claims check that reads the vote are left out; the honest-
+  # refusal gate, the free checks and the compute check stay.
 
   # ── decision switches, after the answer ─────────────────────────
   # The switches declared in switches/default.yaml that read the
@@ -248,19 +215,6 @@ nodes:
     prompt: switches
     advisory: true
     args:
-      ask: [same_meaning, quote_answers]
-    depends_on: [recompute_vote]
-  # Owner's ruling of 2026-12-05 (three outcomes): a claim that fails a check
-  # blocks. The recompute vote, as settled by same_meaning, disagreeing on an
-  # ask the answer claims (not one it lists as open) ends the run blocked.
-  - id: claims_hold
-    kind: check
-    check: answer_claims_hold
-    depends_on: [answer_switches]
-  - id: claims_gate
-    kind: gate
-    condition: claims_hold.passed == true
-    depends_on: [claims_hold]
-    on_fail: blocked
-    on_fail_reason: "A claim fails a check: the recompute vote disagrees with an answered ask"
-
+      # same_meaning reads the recompute vote, which this workflow has not.
+      ask: [quote_answers]
+    depends_on: [consistency, answer_end_gate]

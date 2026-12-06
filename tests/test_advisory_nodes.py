@@ -383,10 +383,10 @@ class TestUnchangedElsewhere:
                           ("answer-and-recompute", "recompute"),
                           ("answer-and-recompute", "request_switches"),
                           # Owner's rulings of 2026-12-05: the mathematics
-                          # workflow is answer-and-recompute but for its writer.
+                          # workflow is answer-and-recompute but for its writer
+                          # and with no recompute.
                           ("mathematics", "answer_switches"),
                           ("mathematics", "compute_check"),
-                          ("mathematics", "recompute"),
                           ("mathematics", "request_switches")]
 
 
