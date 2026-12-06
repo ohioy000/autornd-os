@@ -110,6 +110,7 @@ def _bound_client(premium_limit: float | None = None) -> OpenRouterClient:
     model, on top of what the rest of the run may spend."""
     client = OpenRouterClient()
     client.spend_ceiling = settings.run_spend_ceiling_usd
+    client.refuse_unpriced = settings.refuse_unpriced_calls
     if premium_limit is not None:
         client.premium_limit = premium_limit
         client.spend_ceiling = (client.spend_ceiling or 0.0) + premium_limit
@@ -1444,7 +1445,7 @@ async def update_settings(body: SettingsUpdate, request: Request):
 @router.get("/health")
 async def health():
     from autornd.config import settings
-    from autornd.routing.openrouter import get_model_status
+    from autornd.routing.openrouter import get_model_status, unpriced_tiers
 
     model_status = get_model_status()
     # `None` means the catalogue check itself failed — that is a degraded state,
@@ -1464,6 +1465,10 @@ async def health():
         # The catalogue is public, so the models can read as available with
         # no key to call them with (API audit of 2026-11-16).
         "provider_key_configured": bool(settings.openrouter_api_key.strip()),
+        # Audit of 2026-12-06 (F4): the tiers the spend guard is blind for, and
+        # whether an API run refuses a call to one rather than making it.
+        "unpriced_models": unpriced_tiers(),
+        "refuse_unpriced_calls": settings.refuse_unpriced_calls,
         "models": model_status,
     }
 
