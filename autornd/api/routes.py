@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,7 +25,7 @@ from autornd.engine.workflow import (
 )
 from autornd.graph import checks
 from autornd.models.workflow import PhaseResult, Workflow, WorkflowStatus
-from autornd.routing.openrouter import OpenRouterClient
+from autornd.routing.openrouter import BudgetExceeded, OpenRouterClient
 from autornd.routing.pins import tier_model
 
 router = APIRouter(prefix="/api")
@@ -1258,7 +1258,15 @@ async def run_doublecheck_endpoint(
     if not impl_data:
         raise HTTPException(400, "Workflow missing implement phase")
 
-    implement = ImplementVerdict(**impl_data)
+    # Audit of 2026-12-06 (F12): a stored answer this release's verdict cannot
+    # read (a row written by an older release, or a partial record) raised a
+    # ValidationError here and answered 500.
+    try:
+        implement = ImplementVerdict(**impl_data)
+    except (ValidationError, TypeError):
+        raise HTTPException(
+            400, "This run's stored answer cannot be read as an implementation "
+                 "verdict, so there is nothing to double check.") from None
 
     # Ruling D47 (2): the doublecheck can spend, so it passes the same run
     # gate as the submit paths and counts against max_concurrent_runs — no
@@ -1274,6 +1282,15 @@ async def run_doublecheck_endpoint(
             verdict, response = await run_doublecheck(
                 client, workflow.request, implement,
             )
+        except BudgetExceeded as exc:
+            # Audit of 2026-12-06 (F12): a spend stop answered 500 through the
+            # catch-all, and what the stopped call had already booked never
+            # reached the run's cost. It is booked, and the caller told why.
+            if client.spend:
+                workflow.total_cost += client.spend
+                await session.commit()
+            raise HTTPException(
+                400, f"The double check was not run to the end: {exc}") from None
         finally:
             await client.close()
 

@@ -1045,3 +1045,64 @@ class TestAProfileIsNotSwitchedUnderARunningRun:
         _unauthenticated(monkeypatch)
         switched = await api_client.post("/api/profiles/example")
         assert switched.status_code == 200
+
+
+@pytest.mark.asyncio
+class TestTheDoublecheckAnswersWhatItCannotDoWithAFourHundred:
+    """Audit of 2026-12-06 (F12): a stored answer the verdict cannot read, and a
+    spend stop during the check, both answered 500 through the catch-all, and the
+    spend a stopped check had booked never reached the run's cost."""
+
+    async def _workflow(self, db_session, implement: dict) -> int:
+        w = Workflow(request="check this answer", status=WorkflowStatus.COMPLETED,
+                     total_cost=0.10)
+        db_session.add(w)
+        await db_session.flush()
+        db_session.add(PhaseResult(workflow_id=w.id, phase="implement", iteration=1,
+                                   verdict_json=json.dumps(implement),
+                                   model_used="test", cost=0.0))
+        await db_session.commit()
+        return w.id
+
+    async def test_an_unreadable_stored_answer_is_a_400(self, api_client, db_session, monkeypatch):
+        from autornd.config import settings
+
+        monkeypatch.setattr(settings, "model_premium", "test/premium-model")
+        wid = await self._workflow(db_session, {"green": True})   # no done, no summary
+        resp = await api_client.post(f"/api/workflows/{wid}/doublecheck")
+        assert resp.status_code == 400
+        assert "cannot be read" in resp.json()["detail"]
+
+    async def test_a_spend_stop_is_a_400_and_its_spend_is_booked(self, api_client, db_session,
+                                                                  monkeypatch):
+        from unittest.mock import AsyncMock
+
+        from sqlalchemy import select
+
+        from autornd.api import routes
+        from autornd.config import settings
+        from autornd.routing.openrouter import BudgetExceeded, OpenRouterClient
+        from tests.conftest import seal_double
+
+        monkeypatch.setattr(settings, "model_premium", "test/premium-model")
+        wid = await self._workflow(db_session, {"done": True, "green": True, "summary": "s"})
+
+        def _make():
+            client = OpenRouterClient(api_key="test")
+
+            async def _over(function, *args, **kwargs):
+                client._account(function, 0.02)
+                raise BudgetExceeded("stopped at $0.5200 (ceiling $0.5000)")
+
+            client.chat_json = AsyncMock(side_effect=_over)
+            seal_double(client)
+            client.close = AsyncMock()
+            return client
+
+        monkeypatch.setattr(routes, "OpenRouterClient", _make)
+        resp = await api_client.post(f"/api/workflows/{wid}/doublecheck")
+        assert resp.status_code == 400
+        assert "not run to the end" in resp.json()["detail"]
+        row = (await db_session.execute(select(Workflow).where(Workflow.id == wid))).scalar_one()
+        await db_session.refresh(row)
+        assert row.total_cost == pytest.approx(0.12)
