@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -325,6 +326,16 @@ class WorkflowEngine:
             _base = state.reason if state.status != "completed" else None
             workflow.error = "; ".join(
                 p for p in (_base, self._lost_note()) if p) or None
+        except asyncio.CancelledError:
+            # Audit of 2026-12-06 (F3). A cancelled run (a synchronous caller
+            # disconnecting, or the server stopping) is not an Exception, so it
+            # skipped the terminal below and the row stayed `pending` with no
+            # error and none of the spend recorded, until a restart's sweep
+            # ended it. The terminal is written under shield, so a second
+            # cancel cannot cut it short, and the cancel then goes on.
+            await asyncio.shield(self._end_cancelled(
+                workflow, pending_saves, chain, executor, request))
+            raise
         except Exception as exc:
             logger.exception("Workflow %d failed", workflow.id)
             # A run that fails on an unexpected error keeps its answer, as
@@ -397,6 +408,34 @@ class WorkflowEngine:
         # none was ever saved (docs/reviews/2026-11-16-user-path-audit.md),
         # and no phase read one. The run's own row and phases are the record.
         return workflow
+
+    CANCELLED = ("The run was cancelled before it finished (the caller "
+                 "disconnected or the server was stopping); what it had spent "
+                 "and recorded is kept. Submit it again.")
+
+    async def _end_cancelled(self, workflow: Workflow, saves: list[dict],
+                             chain: list, executor, request: str) -> None:
+        """End a cancelled run's row as blocked, with its spend, and say why.
+
+        Never raises: the cancel it answers must reach the caller."""
+        workflow_id = workflow.id
+        try:
+            await self._flush_phases(workflow, saves, chain)
+            workflow.total_cost = self.client.spend
+            workflow.unreconciled_liability = self.client.unreconciled_liability
+            workflow.status = WorkflowStatus.BLOCKED
+            workflow.error = "; ".join(
+                p for p in (self.CANCELLED, self._lost_note()) if p)[:2000]
+            workflow.updated_at = datetime.now(timezone.utc)
+            await self.session.commit()
+            self._remember(request, workflow, getattr(executor, "state", None))
+        except Exception:
+            logger.exception(
+                "Workflow %s: the cancelled run's row could not be ended", workflow_id)
+            try:
+                await self.session.rollback()
+            except Exception:
+                pass
 
     @staticmethod
     def _remember(request: str, workflow: Workflow, state) -> None:
