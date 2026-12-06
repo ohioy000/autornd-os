@@ -1568,6 +1568,10 @@ class OpenRouterClient:
         """
         import asyncio as _aio
 
+        # Audit of 2026-12-06: with no attempt the loop below never ran and the
+        # final `raise last_error` raised None, a TypeError naming nothing.
+        if max_retries < 1:
+            raise ValueError(f"chat_json needs at least one attempt (max_retries={max_retries})")
         last_error = None
         # What the previous attempt got wrong, fed back into the next one.
         # Re-asking an identical question is close to hoping: a model that

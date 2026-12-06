@@ -594,3 +594,14 @@ class TestAnUnpricedCallCanBeRefused:
         body = (await api_client.get("/api/health")).json()
         assert body["unpriced_models"] == ["ranker"]
         assert body["refuse_unpriced_calls"] is False
+
+
+class TestChatJsonNeedsAnAttempt:
+    async def test_no_attempt_is_a_plain_error_not_raise_none(self):
+        """Audit of 2026-12-06: max_retries=0 skipped the loop and raised None (a
+        TypeError naming nothing). Nothing is sent either way."""
+        requests: list = []
+        client = _client(requests)
+        with pytest.raises(ValueError, match="at least one attempt"):
+            await client.chat_json("triage", "sys", "user", max_retries=0)
+        assert requests == []
