@@ -1014,3 +1014,34 @@ class TestTheRunCapAndTheDuplicate:
             stranger = await b.post("/api/workflows", json={"request": REQUEST})
             assert stranger.status_code == 202
             await first
+
+
+class TestAProfileIsNotSwitchedUnderARunningRun:
+    """Audit of 2026-12-06 (F5), on the owner's word: a switch rewrote every
+    specialist prompt for the runs in flight, so a run measured across one ran half
+    on each profile, and nothing recorded it."""
+
+    async def test_a_switch_while_a_run_is_in_flight_is_refused_and_stores_nothing(
+            self, api_client, monkeypatch):
+        from autornd.api import routes
+        from autornd.config import settings
+        from autornd.profiles import get_profile
+
+        _unauthenticated(monkeypatch)
+        before = get_profile().name
+        routes._run_gate.admit(("host", "127.0.0.1"), "a request in flight", "default")
+        try:
+            switched = await api_client.post("/api/profiles/example")
+            assert switched.status_code == 409
+            assert "in flight" in switched.json()["detail"]
+            put = await api_client.put("/api/settings", json={"autornd_profile": "example"})
+            assert put.status_code == 409
+            assert settings.autornd_profile != "example"
+            assert get_profile().name == before
+        finally:
+            routes._run_gate.release(("host", "127.0.0.1"), "a request in flight", "default")
+
+    async def test_with_no_run_in_flight_the_switch_goes_through(self, api_client, monkeypatch):
+        _unauthenticated(monkeypatch)
+        switched = await api_client.post("/api/profiles/example")
+        assert switched.status_code == 200

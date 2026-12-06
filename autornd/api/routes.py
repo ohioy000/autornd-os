@@ -1423,6 +1423,7 @@ async def update_settings(body: SettingsUpdate, request: Request):
     profile = None
     if updates.get("autornd_profile") and updates["autornd_profile"] != settings.autornd_profile:
         profile = _named_profile(updates["autornd_profile"])  # before anything is stored
+        _refuse_profile_change_mid_run()
     for key, val in updates.items():
         if key == "autornd_profile" and val != settings.autornd_profile:
             profile_changed = True
@@ -1479,6 +1480,18 @@ async def get_profiles():
     }
 
 
+def _refuse_profile_change_mid_run() -> None:
+    """Audit of 2026-12-06 (F5), on the owner's word: a profile switch rewrites every
+    specialist prompt for every run in flight, so a run measured across one ran half
+    on each profile and nothing recorded it. While any API run is in flight the switch
+    is refused, and nothing is stored."""
+    if _run_gate.count():
+        raise HTTPException(
+            409, f"{_run_gate.count()} run(s) are in flight, and a profile switch "
+                 "would change their prompts part way through. Switch when they "
+                 "have finished.")
+
+
 @router.post("/profiles/{name}")
 async def switch_profile(name: str, request: Request):
     from autornd.profiles import set_profile
@@ -1491,6 +1504,7 @@ async def switch_profile(name: str, request: Request):
             403, "Switching profiles is for loopback callers only; set "
                  "AUTORND_PROFILE in .env or use this machine.")
     profile = _named_profile(name)
+    _refuse_profile_change_mid_run()
     set_profile(profile)
     reload_specialists()
     return {"data": {"active": profile.name}}
