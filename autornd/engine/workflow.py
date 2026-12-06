@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import logging
@@ -227,7 +226,7 @@ class WorkflowEngine:
 
         # Owner's ruling, 2026-12-04: a rerun that asks is shown the answers
         # earlier runs of this exact request reached (run_memory.py).
-        earlier = run_memory.note_if_asked(request, build_on_previous)
+        earlier = run_memory.note_if_asked(request, build_on_previous, workflow.user_id)
         if earlier:
             logger.info("Workflow %d builds on earlier attempts at this request", workflow.id)
         runner = PhaseRunner(self.client, on_phase=on_phase, earlier_attempts=earlier)
@@ -448,7 +447,8 @@ class WorkflowEngine:
             return
         status = getattr(workflow.status, "value", workflow.status)
         run_memory.save(request, workflow.id, str(status), workflow.error,
-                        float(workflow.total_cost or 0.0), run_memory.answer_of(state))
+                        float(workflow.total_cost or 0.0), run_memory.answer_of(state),
+                        getattr(workflow, "user_id", None))
 
     @staticmethod
     def _record_candidate(state, runner, on_phase) -> None:
