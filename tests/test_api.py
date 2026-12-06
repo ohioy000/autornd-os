@@ -631,9 +631,27 @@ class TestARebindingPageIsNotALoopbackCaller:
                                         headers={"host": "evil.example"})
         assert refused.status_code == 403
 
+    async def test_a_name_that_only_begins_with_127_is_not_this_machine(self, api_client, monkeypatch):
+        """Audit of 2026-12-06 (F1). The Host test was a string prefix, so a page at
+        127.attacker.example, rebound to 127.0.0.1, was served as a local caller:
+        the S6-1 fix walked around by any name beginning 127. A name is this
+        machine only when it parses as a loopback address (or is localhost)."""
+        _unauthenticated(monkeypatch)
+        for host in ("127.evil.example", "127.0.0.1.attacker.net:80", "127.1.evil.com",
+                     "127", "localhost.evil.example"):
+            refused = await api_client.get("/api/workflows", headers={"host": host})
+            assert refused.status_code == 403, host
+
+    async def test_a_name_that_begins_with_127_cannot_change_settings(self, api_client, monkeypatch):
+        _unauthenticated(monkeypatch)
+        refused = await api_client.put("/api/settings", json={"max_iterations": 3},
+                                       headers={"host": "127.evil.example:8100"})
+        assert refused.status_code == 403
+
     async def test_every_name_for_this_machine_is_served(self, api_client, monkeypatch):
         _unauthenticated(monkeypatch)
-        for host in ("localhost", "localhost:8100", "127.0.0.1:8100", "[::1]:8100", "LOCALHOST"):
+        for host in ("localhost", "localhost:8100", "127.0.0.1:8100", "127.0.0.2", "[::1]:8100",
+                     "::1", "LOCALHOST", "localhost."):
             served = await api_client.get("/api/workflows", headers={"host": host})
             assert served.status_code == 200, host
 

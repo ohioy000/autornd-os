@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -23,12 +24,26 @@ _PUBLIC_PATHS = {"/", "/api/health", "/api/auth/register", "/api/auth/login"}
 # 'testclient' as its host; it is deliberately NOT accepted here: a test that
 # wants remote-caller behaviour passes a client host, and the rule is never
 # widened to make a test pass.
-_LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+
+def _loopback_name(host: str) -> bool:
+    """Is `host` a name for this machine: `localhost`, or a loopback IP literal?
+
+    Audit of 2026-12-06 (F1): the test was `host.startswith("127.")`, a string
+    prefix, so `127.attacker.example` passed as local and the rebinding fix of
+    2026-12-02 (S6-1) could be walked around by any name that began 127. An
+    address is decided by parsing it, never by how its text begins."""
+    host = host.strip().lower().rstrip(".")
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.split("%", 1)[0]).is_loopback
+    except ValueError:
+        return False
 
 
 def _is_loopback(request: Request) -> bool:
     host = (request.client.host if request.client else "") or ""
-    return host in _LOOPBACK_HOSTS or host.startswith("127.")
+    return _loopback_name(host)
 
 
 def _named_locally(request: Request) -> bool:
@@ -45,7 +60,7 @@ def _named_locally(request: Request) -> bool:
         host = host[1:].split("]", 1)[0]
     elif host.count(":") == 1:
         host = host.split(":", 1)[0]
-    return host in _LOOPBACK_HOSTS or host.startswith("127.")
+    return _loopback_name(host)
 
 
 def _is_local_caller(request: Request) -> bool:
