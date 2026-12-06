@@ -237,7 +237,7 @@ async def run_triage(
             "  one or two lowercase words."
         )
     # Owner's ruling, 2026-12-03: risk for purely abstract work is its
-    # difficulty, not its danger. Run 6 (the Kakeya question for Kerdock arms,
+    # difficulty, not its danger. Run 6 (an open problem in finite geometry,
     # an open problem) was rated low, and low-risk work looks less up and is
     # reviewed by fewer. The rule is in the guide every profile shares, because
     # the risk axis must not move with the profile (general.yaml).

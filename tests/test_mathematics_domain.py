@@ -1,6 +1,6 @@
 """The engineering profile has a mathematics domain with its own lead (owner's ruling, 2026-12-03).
 
-**Why.** Run 5 put a question about Kakeya sets for Kerdock arms to the harness. Triage asked for a
+**Why.** Run 5 put a question about an open problem in finite geometry to the harness. Triage asked for a
 "mathematician"; the profile had no such role and no mathematics domain, so a generalist answered with no
 domain checks. Engineering R&D rests on proofs, bounds and estimates as often as on hardware or code.
 """
