@@ -28,7 +28,8 @@ after triage, when that domain is triage's first; triage's verdict is kept, not 
 (`GraphExecutor(hand_over=...)`, `engine/workflow.py` `domain_workflow`). A request that
 names a workflow runs it as named. `mathematics.yaml` is the first: `answer-and-recompute`
 with the implement node naming `applied_mathematician` outright, so the premium lead writes
-the answer whatever role triage staffed.
+the answer whatever role triage staffed, and no recompute: blind samples cannot re-prove a
+theorem (run 51), and a vote disagreeing on a claimed ask would block it.
 
 A node (`autornd/graph/spec.py:76`, loader at `:292`):
 
