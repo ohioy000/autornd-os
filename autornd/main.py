@@ -133,5 +133,8 @@ if __name__ == "__main__":
         "autornd.main:app",
         host=settings.api_host,
         port=settings.api_port,
-        reload=True,
+        # Not reload=True (audit of 2026-12-06, F8): a file watcher restarting
+        # the server mid-run is a development convenience, and every restart
+        # ends the runs in flight (end_stranded_runs). Develop with
+        # `uvicorn autornd.main:app --reload`.
     )
