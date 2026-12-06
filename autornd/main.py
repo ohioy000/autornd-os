@@ -76,6 +76,14 @@ async def lifespan(app: FastAPI):
         logger.info(
             "No API_KEY or JWT_SECRET configured: serving loopback callers "
             "only. Set one in .env to serve remote callers.")
+    if settings.api_key and not settings.jwt_secret:
+        # Audit of 2026-12-06 (F9): with no JWT_SECRET a login still issues a
+        # token, signed with a secret made for this process, so every token
+        # stops working when the server restarts. Said once, here.
+        logger.warning(
+            "API_KEY is set but JWT_SECRET is not: account logins work until "
+            "the server restarts, then every token is refused. Set JWT_SECRET "
+            "in .env to keep them.")
 
     try:
         status = await check_models()

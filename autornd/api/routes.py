@@ -12,6 +12,7 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -166,25 +167,64 @@ async def register(body: RegisterRequest, session: AsyncSession = Depends(get_se
     user = User(
         username=body.username,
         email=body.email,
-        password_hash=hash_password(body.password),
+        password_hash=await asyncio.to_thread(hash_password, body.password),
     )
     session.add(user)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        # Audit of 2026-12-06 (F9): the check above and this insert are two
+        # steps, so two registrations of one name at once both passed the check
+        # and the second answered 500 from the unique constraint.
+        await session.rollback()
+        raise HTTPException(409, "Username or email already taken") from None
     await session.refresh(user)
 
     token = create_token(user.id, user.username)
     return {"data": {"id": user.id, "username": user.username, "token": token}}
 
 
+_login_throttle = None
+
+
+def _throttle():
+    global _login_throttle
+    if _login_throttle is None:
+        from autornd.api.auth import LoginThrottle
+        _login_throttle = LoginThrottle()
+    return _login_throttle
+
+
 @router.post("/auth/login")
-async def login(body: LoginRequest, session: AsyncSession = Depends(get_session)):
-    from autornd.api.auth import create_token, verify_password
+async def login(body: LoginRequest, request: Request,
+                session: AsyncSession = Depends(get_session)):
+    import time
+
+    from autornd.api.auth import (_NO_ACCOUNT_HASH, create_token, hash_password,
+                                  needs_rehash, verify_password)
     from autornd.models.user import User
+
+    key = ((request.client.host if request.client else "") or "", body.username.lower())
+    now = time.monotonic()
+    wait = _throttle().retry_after(key, now)
+    if wait is not None:
+        raise HTTPException(
+            429, f"Too many failed logins for this account from this address; "
+                 f"try again in {wait} seconds.")
 
     result = await session.execute(select(User).where(User.username == body.username))
     user = result.scalar_one_or_none()
-    if not user or not verify_password(body.password, user.password_hash):
+    # An unknown name is checked against a hash no password matches, so it takes
+    # as long as a real one (audit of 2026-12-06, F9).
+    stored = user.password_hash if user else _NO_ACCOUNT_HASH
+    good = await asyncio.to_thread(verify_password, body.password, stored)
+    if not user or not good:
+        _throttle().failed(key, now)
         raise HTTPException(401, "Invalid username or password")
+    _throttle().succeeded(key)
+    if needs_rehash(user.password_hash):
+        user.password_hash = await asyncio.to_thread(hash_password, body.password)
+        await session.commit()
 
     token = create_token(user.id, user.username)
     return {"data": {"id": user.id, "username": user.username, "token": token}}

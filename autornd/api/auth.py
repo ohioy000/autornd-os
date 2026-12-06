@@ -97,20 +97,90 @@ def _get_jwt_secret() -> str:
     return _jwt_secret
 
 
-def hash_password(password: str) -> str:
+# PBKDF2-SHA256 work factor. Audit of 2026-12-06 (F9): 260,000 was below the
+# 600,000 OWASP's password storage guidance gives for PBKDF2-HMAC-SHA256; 600,000
+# took about 75 ms on the audit machine, run off the event loop. The count is
+# stored in the hash, so it can be raised again without stranding an account.
+PBKDF2_ITERATIONS = 600_000
+# Hashes written before the count was stored are "salt:dk" at this count; they
+# still verify, and are rewritten at the current count on the next good login.
+_LEGACY_ITERATIONS = 260_000
+_SCHEME = "pbkdf2_sha256"
+
+
+def hash_password(password: str, iterations: int = PBKDF2_ITERATIONS) -> str:
     salt = os.urandom(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 260_000)
-    return salt.hex() + ":" + dk.hex()
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, iterations)
+    return f"{_SCHEME}${iterations}${salt.hex()}${dk.hex()}"
+
+
+def _parts(hashed: str) -> tuple[int, bytes, str]:
+    if hashed.startswith(_SCHEME + "$"):
+        _, iterations, salt_hex, dk_hex = hashed.split("$", 3)
+        return int(iterations), bytes.fromhex(salt_hex), dk_hex
+    salt_hex, dk_hex = hashed.split(":", 1)
+    return _LEGACY_ITERATIONS, bytes.fromhex(salt_hex), dk_hex
 
 
 def verify_password(password: str, hashed: str) -> bool:
     try:
-        salt_hex, dk_hex = hashed.split(":", 1)
-        salt = bytes.fromhex(salt_hex)
-        dk = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 260_000)
+        iterations, salt, dk_hex = _parts(hashed)
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, iterations)
         return secrets.compare_digest(dk.hex(), dk_hex)
     except (ValueError, TypeError):
         return False
+
+
+def needs_rehash(hashed: str) -> bool:
+    """Was this hash written at a lower work factor than the current one?"""
+    try:
+        return _parts(hashed)[0] < PBKDF2_ITERATIONS
+    except (ValueError, TypeError):
+        return False
+
+
+# A hash no password matches, checked when the username is unknown so that a
+# login for a missing account takes as long as one for a real account. Before
+# this, an unknown name skipped the hash and answered measurably sooner, which
+# told a caller which accounts exist (audit of 2026-12-06, F9).
+_NO_ACCOUNT_HASH = hash_password(secrets.token_hex(16))
+
+
+class LoginThrottle:
+    """Refuse a login after repeated failures for one name from one address.
+
+    Audit of 2026-12-06 (F9): login was public and unthrottled, so a password
+    could be guessed at the rate the server answers. Chosen, not measured: five
+    failures in fifteen minutes lock that name from that address until the
+    window has passed; a good login clears the count. In memory, like the run
+    gate: one server process (main.py, end_stranded_runs)."""
+
+    FAILURES = 5
+    WINDOW_SECONDS = 15 * 60
+
+    def __init__(self) -> None:
+        self._failures: dict[tuple[str, str], list[float]] = {}
+
+    def _recent(self, key: tuple[str, str], now: float) -> list[float]:
+        kept = [t for t in self._failures.get(key, []) if now - t < self.WINDOW_SECONDS]
+        if kept:
+            self._failures[key] = kept
+        else:
+            self._failures.pop(key, None)
+        return kept
+
+    def retry_after(self, key: tuple[str, str], now: float) -> int | None:
+        """Seconds until this key may try again, or None when it may now."""
+        recent = self._recent(key, now)
+        if len(recent) < self.FAILURES:
+            return None
+        return max(1, int(self.WINDOW_SECONDS - (now - recent[0])) + 1)
+
+    def failed(self, key: tuple[str, str], now: float) -> None:
+        self._failures.setdefault(key, []).append(now)
+
+    def succeeded(self, key: tuple[str, str]) -> None:
+        self._failures.pop(key, None)
 
 
 def create_token(user_id: int, username: str) -> str:
