@@ -87,6 +87,17 @@ class TestTheProgramSeesNoneOfTheServersFiles:
         assert ran.outcome == "held", ran.output
 
 
+    async def test_tmp_and_shared_memory_work_as_they_did(self):
+        """A script that writes a helper to /tmp, or a Python program that uses
+        multiprocessing (which needs /dev/shm), runs as it did with the host's."""
+        ran = await run_isolated(
+            "printf 'print(6*7)\\n' > /tmp/helper.py && [ \"$(python3 /tmp/helper.py)\" = 42 ] && "
+            "head -c 20000000 /dev/zero > /tmp/big && "
+            "python3 -c 'from multiprocessing import Pool; "
+            "assert Pool(2).map(abs, [-1, -2]) == [1, 2]' && exit 0 || exit 1", seconds=60)
+        assert ran.outcome == "held", ran.output
+
+
 @pytest.mark.asyncio
 class TestNothingRunsWithoutIsolation:
     async def test_no_namespace_means_no_program_is_run(self, monkeypatch, tmp_path):

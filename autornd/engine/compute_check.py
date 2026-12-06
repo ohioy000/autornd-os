@@ -102,8 +102,10 @@ _isolation: bool | None = None
 # Built inside the new user, network, mount and process namespaces, as their root:
 # an empty root of its own, read-only binds of what a bash and python3 program needs,
 # the program's folder at /work, a /proc that shows only the program's own processes
-# (umount cannot detach the old root without one), then pivot_root and detach the old
-# root, so the host's tree is not in the namespace at all. The program itself runs in a nested user
+# (umount cannot detach the old root without one), a /tmp and a /dev/shm of its own
+# (64 MB each, the size of the largest file it may write, so a script that writes a
+# helper to /tmp or uses multiprocessing runs as it did with the host's), then
+# pivot_root and detach the old root, so the host's tree is not in the namespace at all. The program itself runs in a nested user
 # namespace with no mapping, which holds no capability over this mount namespace and
 # so cannot remount a read-only bind writable (audit of 2026-12-06, F2).
 _SHUT_IN = r"""
@@ -117,8 +119,10 @@ for d in usr bin sbin lib lib32 lib64 libx32; do
     mkdir "$R/$d"; mount --rbind "/$d" "$R/$d"; mount -o remount,bind,ro "$R/$d"
   fi
 done
-mkdir -p "$R/etc" "$R/dev" "$R/work" "$R/tmp" "$R/proc"
+mkdir -p "$R/etc" "$R/dev/shm" "$R/work" "$R/tmp" "$R/proc"
 mount -t proc proc "$R/proc"
+mount -t tmpfs -o size=64m,mode=1777 tmpfs "$R/tmp"
+mount -t tmpfs -o size=64m,mode=1777 tmpfs "$R/dev/shm"
 for f in ld.so.cache ld.so.conf localtime; do
   if [ -f "/etc/$f" ]; then
     touch "$R/etc/$f"; mount --bind "/etc/$f" "$R/etc/$f"; mount -o remount,bind,ro "$R/etc/$f"
