@@ -386,3 +386,29 @@ class TestALegacyHashIsRewrittenOnLogin:
         assert resp.status_code == 200
         user = (await db_session.execute(select(User).where(User.username == "oldtimer"))).scalar_one()
         assert user.password_hash.startswith(f"pbkdf2_sha256${PBKDF2_ITERATIONS}$")
+
+
+class TestTheLoginThrottleStaysBounded:
+    """Login is public: a caller sending a new name with every request must not grow
+    the throttle's table without end (follow-up to the audit of 2026-12-06, F9)."""
+
+    def test_the_table_never_holds_more_than_its_bound(self, monkeypatch):
+        from autornd.api.auth import LoginThrottle
+
+        monkeypatch.setattr(LoginThrottle, "MAX_KEYS", 50)
+        throttle = LoginThrottle()
+        for i in range(500):
+            throttle.failed(("203.0.113.9", f"name-{i}"), now=1000.0 + i)
+        assert len(throttle._failures) <= 50
+
+    def test_a_locked_pair_survives_a_sweep_of_expired_ones(self, monkeypatch):
+        from autornd.api.auth import LoginThrottle
+
+        monkeypatch.setattr(LoginThrottle, "MAX_KEYS", 10)
+        throttle = LoginThrottle()
+        for i in range(10):
+            throttle.failed(("198.51.100.1", f"old-{i}"), now=0.0)
+        for _ in range(5):
+            throttle.failed(("198.51.100.2", "target"), now=2000.0)
+        assert throttle.retry_after(("198.51.100.2", "target"), now=2001.0) is not None
+        assert all(not k[1].startswith("old-") for k in throttle._failures)

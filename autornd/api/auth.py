@@ -157,6 +157,12 @@ class LoginThrottle:
 
     FAILURES = 5
     WINDOW_SECONDS = 15 * 60
+    # The most name-and-address pairs kept at once. Login is public, so a caller
+    # sending a new name with every request would otherwise grow the table
+    # without end. Past this, pairs whose last failure has left the window are
+    # dropped, then the longest quiet. Chosen, not measured: at about 75 ms of
+    # hashing a failure, filling it takes a caller some 12 minutes of one core.
+    MAX_KEYS = 10_000
 
     def __init__(self) -> None:
         self._failures: dict[tuple[str, str], list[float]] = {}
@@ -178,6 +184,18 @@ class LoginThrottle:
 
     def failed(self, key: tuple[str, str], now: float) -> None:
         self._failures.setdefault(key, []).append(now)
+        if len(self._failures) > self.MAX_KEYS:
+            self._sweep(now)
+
+    def _sweep(self, now: float) -> None:
+        for stale in [k for k, times in self._failures.items()
+                      if now - times[-1] >= self.WINDOW_SECONDS]:
+            del self._failures[stale]
+        excess = len(self._failures) - self.MAX_KEYS
+        if excess > 0:
+            quietest = sorted(self._failures, key=lambda k: self._failures[k][-1])
+            for k in quietest[:excess]:
+                del self._failures[k]
 
     def succeeded(self, key: tuple[str, str]) -> None:
         self._failures.pop(key, None)
