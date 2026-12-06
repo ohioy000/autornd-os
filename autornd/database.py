@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
-from sqlalchemy import Integer, String, delete, insert, select
+from sqlalchemy import Integer, String, delete, event, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -13,6 +13,27 @@ logger = logging.getLogger(__name__)
 
 engine = create_async_engine(settings.database_url, echo=False)
 async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+# Audit of 2026-12-06 (F7). Two runs may be in flight at once (max_concurrent_runs),
+# each committing a transaction per finished node while the dashboard polls. In
+# SQLite's default rollback journal a reader and a writer exclude each other, and
+# the driver waits 5 s before "database is locked". WAL lets a poll read while a run
+# writes; the longer wait covers a commit queued behind the other run's.
+SQLITE_BUSY_TIMEOUT_MS = 15_000
+
+
+def sqlite_pragmas(dbapi_connection, connection_record) -> None:
+    """WAL and a busy wait on every new SQLite connection. Nothing for another database."""
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute(f"PRAGMA busy_timeout={SQLITE_BUSY_TIMEOUT_MS}")
+    finally:
+        cursor.close()
+
+
+if engine.dialect.name == "sqlite":
+    event.listen(engine.sync_engine, "connect", sqlite_pragmas)
 
 
 class Base(DeclarativeBase):
@@ -82,6 +103,35 @@ def _add_missing_columns(conn) -> None:
             if name not in existing:
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}"))
                 logger.info("Added missing column %s.%s", table, name)
+
+
+@migration(2)
+def _index_the_lookup_columns(conn) -> None:
+    """Index the columns the API filters and joins on (audit of 2026-12-06, F7).
+
+    The list filters workflows by owner and sorts by creation; loading a run reads
+    its phases by workflow id. None was indexed, so each was a full scan. The
+    models declare the same indexes, so a fresh database has them from create_all;
+    this step gives them to a database made before, and IF NOT EXISTS keeps it safe
+    on one that has them. A column a very old table lacks is left alone. Additive
+    only: no row is changed.
+    """
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(conn)
+    tables = set(inspector.get_table_names())
+    wanted = {
+        "workflows": ("user_id", "created_at"),
+        "phase_results": ("workflow_id",),
+    }
+    for table, columns in wanted.items():
+        if table not in tables:
+            continue
+        existing = {c["name"] for c in inspector.get_columns(table)}
+        for column in columns:
+            if column in existing:
+                conn.execute(text(
+                    f"CREATE INDEX IF NOT EXISTS ix_{table}_{column} ON {table} ({column})"))
 
 
 def _migrate(conn) -> None:

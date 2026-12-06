@@ -19,6 +19,10 @@ env/
 .env*
 !.env.example
 *.db
+# SQLite's write-ahead log and shared-memory files, beside the database once WAL is on
+# (audit of 2026-12-06, F7).
+*.db-wal
+*.db-shm
 *.sqlite3
 .pytest_cache/
 .mypy_cache/

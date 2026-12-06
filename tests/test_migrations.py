@@ -117,3 +117,68 @@ class TestANewStepRunsOnceAndInOrder:
         assert ran == [newest + 1]
         assert await _version(eng) == [newest + 1]
         await eng.dispose()
+
+
+@pytest.mark.asyncio
+class TestTheLookupColumnsAreIndexed:
+    """Audit of 2026-12-06 (F7): the list filters by owner and sorts by creation, and
+    a run's phases are read by workflow id; none was indexed."""
+
+    WANTED = {"ix_workflows_user_id", "ix_workflows_created_at",
+              "ix_phase_results_workflow_id"}
+
+    async def _indexes(self, eng):
+        async with eng.begin() as conn:
+            rows = await conn.execute(text(
+                "SELECT name FROM sqlite_master WHERE type = 'index'"))
+            return {r[0] for r in rows}
+
+    async def test_a_fresh_database_has_them(self, tmp_path):
+        eng = _engine(tmp_path)
+        await init_db(eng)
+        assert self.WANTED <= await self._indexes(eng)
+        await eng.dispose()
+
+    async def test_a_database_made_before_gets_them_and_keeps_its_rows(self, tmp_path):
+        """A database stamped at step 1, its tables made without the indexes."""
+        eng = _engine(tmp_path)
+        async with eng.begin() as conn:
+            await conn.execute(text(
+                "CREATE TABLE workflows (id INTEGER PRIMARY KEY, request TEXT, "
+                "user_id INTEGER, created_at DATETIME)"))
+            await conn.execute(text(
+                "CREATE TABLE phase_results (id INTEGER PRIMARY KEY, workflow_id INTEGER)"))
+            await conn.execute(text("INSERT INTO workflows (id, request) VALUES (3, 'kept')"))
+            await conn.execute(text(
+                "CREATE TABLE schema_version (id INTEGER PRIMARY KEY, version INTEGER, note TEXT)"))
+            await conn.execute(text("INSERT INTO schema_version VALUES (1, 1, 'step one')"))
+        await init_db(eng)
+        assert self.WANTED <= await self._indexes(eng)
+        async with eng.begin() as conn:
+            kept = (await conn.execute(text("SELECT request FROM workflows WHERE id = 3"))).all()
+        assert kept == [("kept",)]
+        await eng.dispose()
+
+
+@pytest.mark.asyncio
+class TestTheServersSqliteConnectionsWaitAndShare:
+    """Audit of 2026-12-06 (F7): two runs commit a transaction per node while the
+    dashboard polls; WAL lets a reader and a writer proceed together."""
+
+    async def test_the_server_engine_sets_the_pragmas(self):
+        from sqlalchemy import event
+
+        assert database.engine.dialect.name == "sqlite"
+        assert event.contains(database.engine.sync_engine, "connect", database.sqlite_pragmas)
+
+    async def test_a_connection_reads_wal_and_the_wait(self, tmp_path):
+        from sqlalchemy import event
+
+        eng = _engine(tmp_path)
+        event.listen(eng.sync_engine, "connect", database.sqlite_pragmas)
+        async with eng.begin() as conn:
+            mode = (await conn.execute(text("PRAGMA journal_mode"))).scalar()
+            wait = (await conn.execute(text("PRAGMA busy_timeout"))).scalar()
+        assert mode == "wal"
+        assert wait == database.SQLITE_BUSY_TIMEOUT_MS
+        await eng.dispose()
