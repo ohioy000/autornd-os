@@ -11,6 +11,15 @@ minimal environment, and under a time, memory, file-size and process cap. Where 
 be made the program is not run at all; the check records why. It is off unless the owner sets
 COMPUTE_CHECK_ENABLED (G-3), since it runs model-written code on the server.
 
+It sees none of the server's files (audit of 2026-12-06, F2, on the owner's word). The network
+namespace hid the network and nothing else: a script could read the server's .env, and its output is
+kept in the record and returned by the API. So it also runs in a mount namespace whose root is an
+empty tmpfs holding read-only binds of the system's programs and libraries (/usr and its merged
+links, a few loader and time files from /etc, four /dev nodes), a /proc of its own process
+namespace, and its own folder at /work. The old
+root is pivoted away and detached, and the program runs in a second, unmapped user namespace, so it
+cannot undo a read-only mount or reach the host's tree. Where that root cannot be built, nothing runs.
+
 The outcome is the program's exit status, never its printed words (hard rule 2): 0 every claim held,
 1 a claim failed, 2 nothing could be tested. A failed claim is a caution on the delivery; nothing
 blocks or routes on it.
@@ -90,19 +99,84 @@ class Ran:
 
 _isolation: bool | None = None
 
+# Built inside the new user, network, mount and process namespaces, as their root:
+# an empty root of its own, read-only binds of what a bash and python3 program needs,
+# the program's folder at /work, a /proc that shows only the program's own processes
+# (umount cannot detach the old root without one), then pivot_root and detach the old
+# root, so the host's tree is not in the namespace at all. The program itself runs in a nested user
+# namespace with no mapping, which holds no capability over this mount namespace and
+# so cannot remount a read-only bind writable (audit of 2026-12-06, F2).
+_SHUT_IN = r"""
+set -eu
+R="$1"; W="$2"; P="$PATH"
+PATH="/usr/local/sbin:/usr/sbin:/sbin:$PATH"
+mount -t tmpfs -o size=8m,mode=755 tmpfs "$R"
+for d in usr bin sbin lib lib32 lib64 libx32; do
+  if [ -L "/$d" ]; then ln -s "$(readlink "/$d")" "$R/$d"
+  elif [ -d "/$d" ]; then
+    mkdir "$R/$d"; mount --rbind "/$d" "$R/$d"; mount -o remount,bind,ro "$R/$d"
+  fi
+done
+mkdir -p "$R/etc" "$R/dev" "$R/work" "$R/tmp" "$R/proc"
+mount -t proc proc "$R/proc"
+for f in ld.so.cache ld.so.conf localtime; do
+  if [ -f "/etc/$f" ]; then
+    touch "$R/etc/$f"; mount --bind "/etc/$f" "$R/etc/$f"; mount -o remount,bind,ro "$R/etc/$f"
+  fi
+done
+for d in ld.so.conf.d alternatives; do
+  if [ -d "/etc/$d" ]; then
+    mkdir "$R/etc/$d"; mount --rbind "/etc/$d" "$R/etc/$d"; mount -o remount,bind,ro "$R/etc/$d"
+  fi
+done
+for n in null zero random urandom; do
+  touch "$R/dev/$n"; mount --bind "/dev/$n" "$R/dev/$n"
+done
+mount --bind "$W" "$R/work"
+cd "$R"
+mkdir .old
+pivot_root . .old
+cd /
+umount -l /.old
+rmdir /.old
+export PATH="$P"
+exec unshare -U /bin/bash -c 'cd /work && exec /bin/bash /work/check.sh'
+"""
+
+
+def _environment() -> dict[str, str]:
+    """All the environment a program gets: nothing of the server's."""
+    return {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/work", "TMPDIR": "/work",
+            "LANG": "C.UTF-8"}
+
+
+def _shut_in_command(root: str, work: str) -> list[str]:
+    """The command that runs /work/check.sh shut in: no network, none of the host's files."""
+    return ["unshare", "-rnmpf", "--propagation", "private",
+            "bash", "-c", _SHUT_IN, "shut-in", root, work]
+
 
 def isolation_available() -> bool:
-    """Can a program be run with no network here? Only then is one run.
+    """Can a program be run with no network and none of the host's files here?
+    Only then is one run.
 
-    Tried once and remembered: the command can be present and the namespace still
+    Tried once and remembered: the command can be present and the namespaces still
     refused, as where unprivileged user namespaces are switched off."""
     global _isolation
     if _isolation is None:
         _isolation = False
         if shutil.which("unshare") and shutil.which("bash"):
             try:
-                _isolation = subprocess.run(
-                    ["unshare", "-rn", "true"], capture_output=True, timeout=10).returncode == 0
+                with tempfile.TemporaryDirectory(prefix="autornd-probe-") as folder:
+                    root, work = Path(folder) / "root", Path(folder) / "work"
+                    root.mkdir()
+                    work.mkdir()
+                    (work / "check.sh").write_text("exit 0\n", encoding="utf-8")
+                    # The same environment a program gets, so the probe cannot
+                    # pass on a PATH the run will not have.
+                    _isolation = subprocess.run(
+                        _shut_in_command(str(root), str(work)), env=_environment(),
+                        capture_output=True, timeout=20).returncode == 0
             except (OSError, subprocess.SubprocessError):
                 _isolation = False
     return _isolation
@@ -145,14 +219,16 @@ async def run_isolated(script: str, seconds: int | None = None,
     seconds = seconds or settings.compute_check_seconds
     memory_mb = memory_mb or settings.compute_check_memory_mb
     if not isolation_available():
-        return Ran("error", None, "", "no network namespace can be made here, so nothing was run")
+        return Ran("error", None, "",
+                   "no network and file isolation can be made here, so nothing was run")
     with tempfile.TemporaryDirectory(prefix="autornd-check-") as folder:
-        path = Path(folder) / "check.sh"
-        path.write_text(script, encoding="utf-8")
-        env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": folder, "TMPDIR": folder,
-               "LANG": "C.UTF-8"}
+        root, work = Path(folder) / "root", Path(folder) / "work"
+        root.mkdir()
+        work.mkdir()
+        (work / "check.sh").write_text(script, encoding="utf-8")
+        env = _environment()
         proc = await asyncio.create_subprocess_exec(
-            "unshare", "-rn", "bash", str(path),
+            *_shut_in_command(str(root), str(work)),
             cwd=folder, env=env, stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
             preexec_fn=_limits(seconds, memory_mb))
