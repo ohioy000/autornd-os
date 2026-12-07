@@ -866,6 +866,15 @@ THE PREVIOUS ATTEMPT LEFT THESE SUCCESS CRITERIA UNMET — satisfy each one:
 # ruling, 2026-12-03: hard problems get "way more context", budgeted). Run 11's
 # answer misread one definition in its question; the smallest case did not show
 # the error and the next one did.
+# The reasoning effort the premium answer and the check model ask for: the top
+# one. The owner said max on 2026-12-04, and again on 2026-12-07 for both models.
+# "xhigh" was used from 2026-12-04, when a capped probe showed the serving accept
+# it; the provider catalogue on 2026-12-07 lists the premium model's efforts as
+# max, high, low and none, with no xhigh, and the check model's as max, xhigh,
+# high, medium and low, so "max" is the top on both.
+TOP_EFFORT = "max"
+
+
 PREMIUM_WORK_NOTE = """
 
 You are on the premium tier: this request was judged hard, and the caller set aside a large budget for your answer. Use it. Before you answer, restate each definition the request gives in your own notation and check that your reading matches the request's wording exactly, including which matrix, basis or form each object is defined by. Then test every construction or formula you claim on the smallest cases by hand, and on at least one case beyond the smallest, since a misreading can hold at the first case and fail at the next. Say in the answer which cases you checked."""
@@ -1121,11 +1130,8 @@ Original request:
         # three attempts (131,072, 3,278 then 108,009 completion tokens, '$1.25')
         # without writing an answer, two cut at length and one at a provider
         # error. Owner's instruction: keep the provider, ask for the model's
-        # top reasoning effort instead. The owner said max on 2026-12-04 and
-        # "high" was not it: the provider's top setting is "xhigh" (a capped
-        # probe on 2026-12-04 showed the serving accepts both "xhigh" and
-        # "max", with a long output cap, so the documented name is used).
-        reasoning={"effort": "xhigh"} if lead.router_function == "premium" else None,
+        # top reasoning effort instead (TOP_EFFORT, above).
+        reasoning={"effort": TOP_EFFORT} if lead.router_function == "premium" else None,
     )
     responses.append(lead_resp)
     lead_data["iteration"] = iteration
