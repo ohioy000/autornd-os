@@ -29,6 +29,8 @@ FAILED = {"skipped": False, "outcome": "failed", "exit_code": 1,
 HELD = {**FAILED, "outcome": "held", "exit_code": 0, "output": "k=4: 100 holds"}
 UNTESTABLE = {**FAILED, "outcome": "untestable", "exit_code": 2, "output": "nothing"}
 FEEDBACK = "The compute check failed"
+# The mathematics workflow's red cause, from the critical review (2026-12-07).
+REVIEW_FEEDBACK = "The critical review failed"
 
 
 @pytest.mark.asyncio
@@ -47,7 +49,13 @@ class TestCheckRounds:
             made.append(answer)
             return dict(checks[min(len(made) - 1, len(checks) - 1)]), []
 
+        async def fake_review(client, question, answer, programs):
+            made.append(answer)
+            return {**checks[min(len(made) - 1, len(checks) - 1)], "mode": "review"}, []
+
         monkeypatch.setattr(compute_check, "run_compute_check", fake)
+        # The mathematics workflow's check reviews (owner's ruling, 2026-12-07).
+        monkeypatch.setattr(compute_check, "run_compute_review", fake_review)
         row, _, _ = await self._engine_run(
             db_session, monkeypatch, workflow_file=workflow_file)
         implement = [c for c in self.calls if c["user"].startswith(WRITES)]
@@ -58,9 +66,8 @@ class TestCheckRounds:
         row, implement, made = await self._run(db_session, monkeypatch, [FAILED, HELD])
         assert len(implement) == 2
         assert len(made) == 2
-        assert FEEDBACK not in implement[0]["user"]
-        assert FEEDBACK in implement[1]["user"]
-        assert "k=4: found 101, not 100" in implement[1]["user"]
+        assert REVIEW_FEEDBACK not in implement[0]["user"]
+        assert REVIEW_FEEDBACK in implement[1]["user"]
         assert "the bound is 100 at k = 4" in implement[1]["user"]
         assert row.status is WorkflowStatus.COMPLETED, row.error
 

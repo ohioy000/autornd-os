@@ -133,3 +133,21 @@ def render_computed(verdict) -> str:
             f"{status}.\nScript:\n{program.script}\nOutput (its last {PROGRAM_OUTPUT_CHARS} "
             f"characters at most):\n{output}")
     return "\n".join(parts)
+
+
+def render_programs_for_review(verdict) -> str:
+    """The programs and their output, for the critical review (check review, 2026-12-07).
+    Empty when none ran."""
+    from autornd.models.verdicts import ComputePlanVerdict
+    if isinstance(verdict, dict):
+        verdict = ComputePlanVerdict.model_validate(verdict)
+    programs = list(getattr(verdict, "programs", None) or [])
+    parts = []
+    for number, program in enumerate(programs, 1):
+        asks = ", ".join(str(a) for a in program.asks) or "none named"
+        status = ("finished (exit status 0)" if program.finished
+                  else f"did not finish (exit status {program.exit_code})")
+        output = (program.output or "").strip()[-PROGRAM_OUTPUT_CHARS:] or "(no output)"
+        parts.append(f"Program {number} (asks {asks}): {status}.\nScript:\n{program.script}\n"
+                     f"Output:\n{output}")
+    return "\n\n".join(parts)
