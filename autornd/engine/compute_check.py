@@ -364,6 +364,10 @@ async def run_compute_check(client, question: str, answer: str) -> tuple[dict, l
                                          tools=tools_sentence(available_tools())),
         schema=CheckProgram,
         temperature=0.0,
+        # Run 1 on kaylab (2026-12-07): the check model, a reasoning model, spent
+        # the default 16,384 tokens thinking about a long answer and returned no
+        # text. The plan-sized ceiling is billed only when used.
+        max_tokens=settings.plan_max_tokens,
     )
     program = CheckProgram.model_validate(data)
     ran = await run_isolated(program.script)

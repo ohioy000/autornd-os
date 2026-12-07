@@ -387,6 +387,9 @@ class TestUnchangedElsewhere:
                           # and with no recompute.
                           ("mathematics", "answer_switches"),
                           ("mathematics", "compute_check"),
+                          # Owner's ruling of 2026-12-07 (compute first): the
+                          # programs are evidence for the answer, never a status.
+                          ("mathematics", "compute_plan"),
                           ("mathematics", "request_switches")]
 
 

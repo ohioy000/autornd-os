@@ -118,14 +118,22 @@ class TestTheMathematicsWorkflow:
         assert maths.offered is True
         dropped = {"recompute", "recompute_vote", "claims_hold", "claims_gate"}
         # Owner's ruling of 2026-12-06 (check rounds): one node added, the loop
-        # that runs the answer and its compute check together.
-        assert [i for i in maths.ids if i != "solve_loop"] == [
+        # that runs the answer and its compute check together. Owner's ruling of
+        # 2026-12-07 (compute first): one more, the programs run before the answer.
+        added = {"solve_loop", "compute_plan"}
+        assert [i for i in maths.ids if i not in added] == [
             i for i in default.ids if i not in dropped]
         by_id = {n.id: n for n in default.nodes}
         for a in maths.nodes:
             if a.id == "solve_loop":
                 assert a.body == ["implement", "compute_check"]
                 assert a.max_iterations == 2
+                assert "compute_plan" in a.depends_on
+                continue
+            if a.id == "compute_plan":
+                assert a.specialist == "applied_mathematician"
+                assert a.prompt == "compute_plan" and a.advisory is True
+                assert a.depends_on == ["context", "request_switches"]
                 continue
             b = by_id[a.id]
             if b.depends_on == ["implement"]:
@@ -139,7 +147,9 @@ class TestTheMathematicsWorkflow:
             if a.id == "implement":
                 assert a.specialist == "applied_mathematician"
                 assert b.specialist == "lead"
-                assert a.args == {**b.args, "strict_asks": True, "ask_retries": 1}
+                assert a.args == {**b.args, "strict_asks": True, "ask_retries": 1,
+                                  "computed": True}
+                assert a.depends_on == [*b.depends_on, "compute_plan"]
                 continue
             if a.id == "asks":
                 # Owner's ruling of 2026-12-06: menu options are values.
@@ -167,7 +177,8 @@ class TestTheMathematicsWorkflow:
 
     def test_the_named_writer_is_the_premium_mathematician(self):
         from autornd.specialists.registry import get_specialist
-        assert pinned_roles(load(MATHEMATICS)) == ["applied_mathematician"]
+        # The answer and the programs before it (compute first, 2026-12-07).
+        assert pinned_roles(load(MATHEMATICS)) == ["applied_mathematician"] * 2
         assert get_specialist("applied_mathematician").router_function == "premium"
         assert pinned_roles(load(DEFAULT)) == []
 
