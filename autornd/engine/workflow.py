@@ -102,11 +102,15 @@ def requested_workflow(name: str) -> str:
 
 
 def domain_workflow(triage: object, running: str) -> tuple[str, str] | None:
-    """The workflow the run's first domain names, as (domain, file), if another.
+    """The workflow the first domain naming one names, as (domain, file), if another.
 
     Owner's ruling of 2026-12-05: each domain gets its own wiring, and a
     request that names no workflow runs the one its domain names in the
-    profile (`workflow:` on the domain entry). `running` is the stem of the
+    profile (`workflow:` on the domain entry). Owner's ruling of 2026-12-06:
+    the domain is the first in triage's list that names a workflow, not the
+    first in the list. Run 80 (P24) was triaged machine_learning, mathematics;
+    machine_learning names none, so the run stayed on the default workflow,
+    whose plan call returned no text three times and blocked it. `running` is the stem of the
     workflow already running; a domain that names it, or names none, keeps
     the run where it is. A name that is not an offered workflow raises
     WorkflowNotOffered: a profile that points at a workflow nobody can run
@@ -115,14 +119,16 @@ def domain_workflow(triage: object, running: str) -> tuple[str, str] | None:
     from autornd.models.verdicts import domain_key
     from autornd.profiles import get_profile
 
-    domains = getattr(triage, "domains", None) or []
-    if not domains:
-        return None
-    domain = domain_key(domains[0])
-    name = get_profile().get_domain_workflow(domain)
-    if not name or name == running:
-        return None
-    return domain, requested_workflow(name)
+    profile = get_profile()
+    for raw in getattr(triage, "domains", None) or []:
+        domain = domain_key(raw)
+        name = profile.get_domain_workflow(domain)
+        if not name:
+            continue
+        if name == running:
+            return None
+        return domain, requested_workflow(name)
+    return None
 
 
 def pinned_roles(spec: WorkflowSpec) -> list[str]:
@@ -409,7 +415,8 @@ class WorkflowEngine:
         return workflow
 
     CANCELLED = ("The run was cancelled before it finished (the caller "
-                 "disconnected or the server was stopping); what it had spent "
+                 "disconnected, the server was stopping, or it was stopped "
+                 "on request); what it had spent "
                  "and recorded is kept. Submit it again.")
 
     async def _end_cancelled(self, workflow: Workflow, saves: list[dict],

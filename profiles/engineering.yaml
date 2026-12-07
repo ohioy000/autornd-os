@@ -94,8 +94,8 @@ domains:
   # "mathematician" and got a generalist with no checks (run 5, the Kakeya
   # question in finite geometry).
   # Owner's rulings of 2026-12-05: each domain gets its own wiring. A request
-  # that names no workflow runs this one when triage's first domain is
-  # mathematics; it names applied_mathematician as the answer's writer
+  # that names no workflow runs this one when mathematics is the first domain
+  # in triage's list that names a workflow (ruling of 2026-12-06); it names applied_mathematician as the answer's writer
   # outright. Run 47 named this domain and an invented role, which led on
   # the engineering tier because the declared lead was never staffed.
   mathematics:

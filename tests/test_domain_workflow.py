@@ -56,13 +56,31 @@ class TestTheProfileNamesTheWorkflow:
         assert get_profile().get_domain_workflow("backend") is None
         assert get_profile().get_domain_workflow("no_such_domain") is None
 
-    def test_the_first_domain_decides(self):
+    def test_the_first_domain_naming_a_workflow_decides(self):
         domain, path = domain_workflow(_triage("mathematics", "backend"),
                                        "answer-and-recompute")
         assert domain == "mathematics"
         assert Path(path) == MATHEMATICS
-        assert domain_workflow(_triage("backend", "mathematics"),
-                               "answer-and-recompute") is None
+
+    def test_a_later_domain_naming_one_hands_over(self):
+        # Run 80 (P24): triaged machine_learning, mathematics. Under the first
+        # domain only it stayed on the default and blocked (owner's ruling of
+        # 2026-12-06 corrects this test, which pinned that reading).
+        domain, path = domain_workflow(_triage("backend", "mathematics"),
+                                       "answer-and-recompute")
+        assert domain == "mathematics"
+        assert Path(path) == MATHEMATICS
+
+    def test_the_earliest_of_two_naming_domains_wins(self, monkeypatch):
+        monkeypatch.setitem(get_profile().domains, "backend",
+                            {"lead": "systems_architect", "workflow": "verify-first"})
+        domain, path = domain_workflow(_triage("mathematics", "backend"),
+                                       "answer-and-recompute")
+        assert domain == "mathematics"
+        domain, path = domain_workflow(_triage("backend", "mathematics"),
+                                       "answer-and-recompute")
+        assert domain == "backend"
+        assert Path(path).stem == "verify-first"
 
     def test_a_run_already_in_the_named_workflow_stays(self):
         assert domain_workflow(_triage("mathematics"), "mathematics") is None
@@ -80,6 +98,18 @@ class TestTheProfileNamesTheWorkflow:
 
 
 class TestTheMathematicsWorkflow:
+    def test_no_node_runs_on_the_architecture_tier(self):
+        """Owner's ruling of 2026-12-06: the architecture tier stays out of
+        mathematics. On mathematics requests its reasoning model returned no
+        text on all four calls the server logs hold: run 6 (65,536 tokens) and
+        run 80 (32,768 tokens, three times). Neither a node's tier nor the
+        tier of a role it names outright may be architecture."""
+        roles = get_profile().roles
+        for node in load(MATHEMATICS).nodes:
+            assert node.tier != "architecture", node.id
+            if node.specialist in roles:
+                assert roles[node.specialist].get("tier") != "architecture", node.id
+
     def test_it_is_answer_and_recompute_but_for_the_writer_and_the_recompute(self):
         """Owner's rulings of 2026-12-05: the mathematician writes, and there
         is no recompute. Every other node is the default's, unchanged."""

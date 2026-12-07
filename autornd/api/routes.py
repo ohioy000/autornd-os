@@ -82,6 +82,10 @@ class _RunGate:
 
 _run_gate = _RunGate()
 
+# Background runs in flight on this server, by workflow id, for the cancel
+# endpoint. A run is added when it starts and removed when it ends however.
+_running: dict[int, asyncio.Task] = {}
+
 
 def _admit_run(request: Request, request_text: str, workflow: str) -> tuple:
     """Register an API run with the gate or refuse it with a sentence."""
@@ -1002,7 +1006,7 @@ async def _run_workflow_bg(workflow_id: int, caller: tuple, request_text: str,
                            build_on_previous: bool = False):
     from autornd.database import async_session
 
-    try:
+    async def run() -> None:
         async with async_session() as session:
             stmt = select(Workflow).where(Workflow.id == workflow_id)
             result = await session.execute(stmt)
@@ -1018,8 +1022,40 @@ async def _run_workflow_bg(workflow_id: int, caller: tuple, request_text: str,
                                      build_on_previous=build_on_previous)
             finally:
                 await client.close()
+
+    # The run is its own task so POST /workflows/{id}/cancel can stop it alone
+    # (owner's approval of 2026-12-06). Stopping one run used to mean
+    # restarting the server, which ended every run in flight.
+    task = asyncio.create_task(run())
+    _running[workflow_id] = task
+    try:
+        await task
+    except asyncio.CancelledError:
+        if not task.cancelled():
+            raise
     finally:
+        _running.pop(workflow_id, None)
         _run_gate.release(caller, request_text, name)
+
+
+@router.post("/workflows/{workflow_id}/cancel")
+async def cancel_workflow(
+    workflow_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+):
+    """Stop one background run. Its row ends blocked with the cancel reason and
+    keeps what it had spent and recorded (the engine's cancel path)."""
+    await _load_owned_workflow(workflow_id, request, session)
+    task = _running.get(workflow_id)
+    if task is None or task.done():
+        raise HTTPException(409, "That run is not running on this server")
+    task.cancel()
+    try:
+        await asyncio.wait_for(asyncio.shield(task), timeout=30)
+    except (asyncio.CancelledError, asyncio.TimeoutError):
+        pass
+    return {"data": {"id": workflow_id, "cancelled": True}}
 
 
 @router.post("/workflows/sync")

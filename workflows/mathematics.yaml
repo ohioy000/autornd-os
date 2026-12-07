@@ -10,7 +10,8 @@ description: >
   and an invented role, research_mathematician, which led as a
   generalist on the engineering tier and burned three 32,768-
   token cut-offs. A request reaches this workflow by naming it,
-  or by naming none when triage's first domain is mathematics
+  or by naming none when mathematics is the first domain in triage's
+  list that names a workflow
   (profiles/engineering.yaml).
 
 # Ruling D55 (2): a request may name this workflow.
