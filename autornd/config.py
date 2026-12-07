@@ -164,6 +164,11 @@ class Settings(BaseSettings):
     # finite structure at the sizes a question names, not a search.
     compute_check_seconds: int = 120
     compute_check_memory_mb: int = 2048
+    # The check model's own output ceiling, reasoning included (owner, 2026-12-07).
+    # At its top effort it spent the whole 32,768-token plan ceiling thinking on
+    # R1's answer and returned no text (run 4 on kaylab); at 65,536 it returned
+    # its review twice (run 5). Billed only when used.
+    compute_check_max_tokens: int = 65536
     # Folders of mathematics software the check's program may use, comma
     # separated, highest priority first (owner, 2026-12-07): a conda env such as
     # kaymath (GAP with FinInG, nauty, bliss, SAT solvers, pysat), a SageMath env,
