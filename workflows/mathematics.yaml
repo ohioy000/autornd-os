@@ -35,6 +35,11 @@ nodes:
     prompt: asks
     schema: AsksVerdict
     depends_on: [triage]
+    args:
+      # Owner's ruling of 2026-12-06 (per-workflow tuning): file a menu's
+      # options as values and the ground rules as formats. Runs 57, 60 and 87
+      # filed them inconsistently (engine/phases.py, MENU_KINDS_INSTRUCTION).
+      menu_kinds: true
 
   - id: asks_anchored
     kind: check

@@ -660,7 +660,8 @@ class PhaseRunner:
         what occurs in the request."""
         verdict, response = await phases.run_asks(
             self.client, state.request,
-            max_tokens=self._max_tokens(node))
+            max_tokens=self._max_tokens(node),
+            menu_kinds=bool(node.args.get("menu_kinds", False)))
         return verdict, [response]
 
     def _anchored_asks(self, state: ExecutionState) -> list[Any] | None:
