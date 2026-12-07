@@ -2,9 +2,11 @@
 
 The answer and its compute check run as one loop, solve_loop. When a claim the
 check tested fails (the program exits 1), the answer goes back to the premium
-model as a revision with the claims and the program's output, at most twice in
-one run. Held, untestable, an error or a skipped check ends the loop after one
-round, so with the check off the workflow runs as before. The default workflow
+model as a revision. Since the owner's ruling of 2026-12-07 (solve to
+completion) the loop runs until the answer is truly green or, from round two,
+the progress judge says it is not improving and names nothing fixed; the
+premium limit bounds it. A skipped check ends the loop after one round, so
+with the check off the workflow runs as before. The default workflow
 keeps its single check after the answer.
 
 Provider-free: the real graph and the real engine run behind the recording
@@ -38,18 +40,31 @@ class TestCheckRounds:
     _engine_run = TestTheEngineHandsOver._run
 
     async def _run(self, db_session, monkeypatch, checks, enabled=True,
-                   workflow_file=None):
+                   workflow_file=None, judged=None, judge_model="vendor/judge-tier"):
         monkeypatch.setattr(settings, "compute_check_enabled", enabled)
+        from autornd.engine import progress
         from autornd.routing.openrouter import OpenRouterClient
         monkeypatch.setattr(OpenRouterClient, "check_model",
                             lambda self: "vendor/check-tier")
+        monkeypatch.setattr(OpenRouterClient, "recompute_model",
+                            lambda self: judge_model)
         made: list[str] = []
+        # The progress judge (owner's ruling, 2026-12-07, solve to completion):
+        # scripted per call, the last entry repeating; by default no progress.
+        verdicts = judged or [{"progress": False, "fixed": [], "unchanged": ["x"]}]
+        self.judged: list[tuple[int, int]] = []
+
+        async def judge(client, request, before, after):
+            self.judged.append((before["iteration"], after["iteration"]))
+            return dict(verdicts[min(len(self.judged) - 1, len(verdicts) - 1)]), []
+
+        monkeypatch.setattr(progress, "judge_progress", judge)
 
         async def fake(client, question, answer):
             made.append(answer)
             return dict(checks[min(len(made) - 1, len(checks) - 1)]), []
 
-        async def fake_review(client, question, answer, programs):
+        async def fake_review(client, question, answer, function="check"):
             made.append(answer)
             return {**checks[min(len(made) - 1, len(checks) - 1)], "mode": "review"}, []
 
@@ -71,20 +86,47 @@ class TestCheckRounds:
         assert "the bound is 100 at k = 4" in implement[1]["user"]
         assert row.status is WorkflowStatus.COMPLETED, row.error
 
-    async def test_two_rounds_at_most(self, db_session, monkeypatch):
+    async def test_no_progress_at_round_two_stops_the_loop(self, db_session, monkeypatch):
         row, implement, made = await self._run(db_session, monkeypatch, [FAILED])
         assert len(implement) == 2
         assert len(made) == 2
+        assert self.judged == [(1, 2)]
         assert row.status is WorkflowStatus.COMPLETED, row.error
+
+    async def test_progress_keeps_the_loop_going(self, db_session, monkeypatch):
+        going = {"progress": True, "fixed": ["a"], "unchanged": []}
+        stop = {"progress": False, "fixed": [], "unchanged": ["b"]}
+        row, implement, made = await self._run(
+            db_session, monkeypatch, [FAILED], judged=[going, going, stop])
+        assert len(implement) == 4
+        assert self.judged == [(1, 2), (2, 3), (3, 4)]
+
+    async def test_a_named_fix_keeps_the_loop_going_even_without_progress(
+            self, db_session, monkeypatch):
+        fixed = {"progress": False, "fixed": ["a"], "unchanged": []}
+        stop = {"progress": False, "fixed": [], "unchanged": ["b"]}
+        row, implement, made = await self._run(
+            db_session, monkeypatch, [FAILED], judged=[fixed, stop])
+        assert len(implement) == 3
+
+    async def test_a_failing_review_then_a_held_one_ends_green(
+            self, db_session, monkeypatch):
+        going = {"progress": True, "fixed": ["a"], "unchanged": []}
+        row, implement, made = await self._run(
+            db_session, monkeypatch, [FAILED, FAILED, HELD], judged=[going])
+        assert len(implement) == 3
+        assert self.judged == [(1, 2)]
 
     async def test_a_held_check_ends_after_one_round(self, db_session, monkeypatch):
         row, implement, made = await self._run(db_session, monkeypatch, [HELD])
         assert len(implement) == 1
         assert len(made) == 1
 
-    async def test_an_untestable_check_does_not_loop(self, db_session, monkeypatch):
-        row, implement, made = await self._run(db_session, monkeypatch, [UNTESTABLE])
-        assert len(implement) == 1
+    async def test_with_no_judge_only_the_cap_ends_the_loop(self, db_session, monkeypatch):
+        row, implement, made = await self._run(
+            db_session, monkeypatch, [FAILED], judge_model=None)
+        assert len(implement) == 50
+        assert self.judged == []
 
     async def test_with_the_check_off_the_workflow_runs_once(
             self, db_session, monkeypatch):

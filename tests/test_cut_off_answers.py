@@ -257,7 +257,8 @@ class TestTheRetry:
                 implement = next(n for n in spec.nodes if n.id == "implement")
                 assert implement.args.get("cut_retries", 0) >= 3, path
         # The guard read its subject before it judged it.
-        assert gated == ["answer-and-recompute", "lean", "mathematics", "verify-first"]
+        assert gated == ["answer-and-recompute", "exhaustive_deep", "lean", "linear3",
+                         "verify-first"]
 
 
 def _recorded_answer(workflow_id: int) -> str:

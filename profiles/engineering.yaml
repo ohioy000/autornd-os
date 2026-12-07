@@ -99,7 +99,7 @@ domains:
   # outright. Run 47 named this domain and an invented role, which led on
   # the engineering tier because the declared lead was never staffed.
   mathematics:
-    workflow: mathematics
+    workflow: exhaustive_deep
     lead: applied_mathematician
     checks:
       - "Is every term defined, and is the problem well-posed in the setting stated?"

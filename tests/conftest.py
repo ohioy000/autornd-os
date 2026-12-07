@@ -63,7 +63,6 @@ PLACEHOLDERS: dict[str, str] = {
     "MODEL_READER": "",
     "MODEL_DECISION": "",
     "MODEL_CHECK": "",
-    "MODEL_COMPUTE": "",
     # everything else — the declared defaults
     "DATABASE_URL": "sqlite+aiosqlite:///./autornd.db",
     "API_HOST": "127.0.0.1",

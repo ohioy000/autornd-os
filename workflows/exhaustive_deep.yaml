@@ -1,4 +1,4 @@
-name: mathematics
+name: exhaustive_deep
 description: >
   The mathematics domain's own workflow (owner's rulings of
   2026-12-05: each domain gets its own wiring). It is
@@ -83,25 +83,6 @@ nodes:
       ask: [needs_calculation]
     depends_on: [context]
 
-  # ── compute first ────────────────────────────────────────────────
-  # Owner's ruling of 2026-12-07 (compute first): the answering model is told
-  # computation is available, writes programs for the asks that need computing
-  # (an exact count, a search, a classification, a certificate), and the harness
-  # runs them with no network (engine/compute_first.py); the answer is then
-  # written from their real output. Run 1 on kaylab (the R1 pack) is why: the
-  # premium model marked every computed ask unknown because it cannot run code,
-  # while the tools sat unused. Advisory: skipped (computation off, no sandbox,
-  # no mathematics domain) or failed, the answer is written exactly as before.
-  - id: compute_plan
-    kind: ai
-    tier: engineering
-    specialist: applied_mathematician
-    prompt: compute_plan
-    schema: ComputePlanVerdict
-    advisory: true
-    max_tokens: plan_max_tokens
-    depends_on: [context, request_switches]
-
   # ── answer ───────────────────────────────────────────────────────
   # The one answer, on the engineering tier, from the request and
   # the asks with no plan. The implement prompt omits its 'Plan:'
@@ -120,11 +101,8 @@ nodes:
     prompt: implement
     schema: ImplementVerdict
     max_tokens: plan_max_tokens    # the deliverable is plan-sized; 16k truncated it twice (073, 075)
-    depends_on: [context, request_switches, compute_plan]
+    depends_on: [context, request_switches]
     args:
-      # Owner's ruling of 2026-12-07 (compute first): the answer reads the
-      # programs compute_plan ran, their exit status and their output.
-      computed: true
       results: true
       # Owner's ruling of 2026-11-21: a cut-off answer is written again, three
       # more times at most, "to have slack for the routers".
@@ -138,20 +116,30 @@ nodes:
       strict_asks: true
       ask_retries: 1
 
-  # Owner's ruling of 2026-12-06 (check rounds): the answer and its compute
-  # check run as one loop. When a claim the check tested fails (exit 1), the
-  # answer goes back to the premium model once more, as a revision, with the
-  # claims and the program's output; at most two rounds in one run, and the
-  # premium limit still bounds the spend. Held, untestable, an error or a
-  # skipped check (off, or no check model) ends the loop after one round, so
-  # with the check off this workflow runs exactly as before. A claim that
-  # still fails after the second round stays a caution on the delivery.
+  # Owner's ruling of 2026-12-07 (solve to completion): the answer, its
+  # critical review and the progress check run as one loop, "until the
+  # spending limit is exhausted or true green". A problem the review names
+  # sends the answer back to the premium model as a revision. The loop ends
+  # when the review holds and the answer is done and green, when no review
+  # ran (check off, or no check model), or, from the second round on, when
+  # an outside model on the recompute tier says the answer is not improving
+  # and names nothing fixed (engine/progress.py). The iteration cap is a
+  # backstop only; the premium limit is the real bound.
   - id: solve_loop
     kind: ai
-    body: [implement, compute_check]
-    until: compute_check.outcome != "failed"
-    max_iterations: 2
-    depends_on: [context, request_switches, compute_plan]
+    body: [implement, compute_check, progress]
+    until: progress.end_loop == true
+    max_iterations: 50
+    depends_on: [context, request_switches]
+
+  # The progress check. Advisory: a failed judge is a recorded skip that does
+  # not end the loop; the premium limit bounds it.
+  - id: progress
+    kind: ai
+    tier: recompute
+    prompt: progress
+    schema: ProgressVerdict
+    advisory: true
 
   # Ruling D51 (5): the implementer's honest-refusal channel. An
   # entry that names an ask ends the run blocked — this workflow
@@ -270,12 +258,11 @@ nodes:
     advisory: true
     args:
       feedback: true
-      # Owner's ruling of 2026-12-07 (check review): here the programs run
-      # before the answer (compute_plan), so the check model writes none; it
-      # reads the completion critically against the request and the programs'
-      # real output, and a problem it names sends the answer back as above.
-      # Run 1 on kaylab: re-deriving R1's long answer by its own program, it
-      # spent its whole budget and returned no text.
+      # Owner's ruling of 2026-12-07 (check review): the check model writes
+      # no program; it reads the completion critically against the request,
+      # and a problem it names sends the answer back as above. Run 1 on
+      # kaylab: re-deriving R1's long answer by its own program, it spent its
+      # whole budget and returned no text.
       review: true
   - id: answer_switches
     kind: ai

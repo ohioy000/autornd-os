@@ -154,6 +154,9 @@ class PhaseRunner:
         # inside the loop body, before its judges ran.
         self._implement_nodes: set[str] = set()
         self._spend_at_last_iteration = 0.0
+        # The mathematics loop's rounds (answer and the problems its review
+        # named), for the progress check to compare (owner's ruling, 2026-12-07).
+        self._review_rounds: list[dict[str, Any]] = []
         # Blocking gaps the risk gate declined to look up, kept so the
         # verifiability override can look them up if the plan demands it
         # (Blueprint 016 B1). A declined lookup is deferred, not discarded.
@@ -638,7 +641,7 @@ class PhaseRunner:
         """The premium-limit rule above, for any roles a run will staff.
 
         Owner's ruling of 2026-12-05: a domain's workflow can name its lead
-        outright (workflows/mathematics.yaml names applied_mathematician), so
+        outright (workflows/exhaustive_deep.yaml names applied_mathematician), so
         the hand-over after triage asks the same question of the roles the
         new workflow pins, or a premium lead triage did not name would run
         without the limit's wide reading.
@@ -821,7 +824,6 @@ class PhaseRunner:
                 "blockers": list(plan.blockers)}, responses
 
     async def _phase_implement(self, node: Node, state: ExecutionState):
-        from autornd.engine.compute_first import render_computed
         lead = self._resolve_who(node, state)
         last = self.failure_log[-1] if self.failure_log else {}
         # Ruling D57 (1): a revision receives the anchored dissents and
@@ -897,11 +899,6 @@ class PhaseRunner:
                 # Owner's ruling of 2026-12-06: only a node with strict_asks: true is told
                 # to put every ask's number in its ask field.
                 strict_asks=bool(node.args.get("strict_asks", False)),
-                # Owner's ruling of 2026-12-07 (compute first): only a node with
-                # computed: true reads the programs the compute_plan node ran. Empty
-                # when it skipped or ran none, so the prompt is byte-identical.
-                computed=(render_computed(state.outputs.get("compute_plan"))
-                          if node.args.get("computed") else ""),
             )
 
         verdict, latest = await write_answer()
@@ -1247,9 +1244,11 @@ class PhaseRunner:
         if node.prompt == "compute_check":
             from autornd.models.verdicts import ComputeCheckVerdict
             return ComputeCheckVerdict(skipped=True, reason=reason).model_dump()
-        if node.prompt == "compute_plan":
-            from autornd.models.verdicts import ComputePlanVerdict
-            return ComputePlanVerdict(skipped=True, reason=reason).model_dump()
+        # A judge that failed does not end the loop: the premium limit bounds
+        # it, and a wrong stop is the costly mistake (2026-12-07).
+        if node.prompt == "progress":
+            from autornd.models.verdicts import ProgressVerdict
+            return ProgressVerdict(skipped=True, reason=reason).model_dump()
         return {"skipped": True, "reason": reason}
 
     def _switch_items(self, switch: Any, state: ExecutionState
@@ -1325,35 +1324,48 @@ class PhaseRunner:
             asked, dict) else None
         return route == YES
 
-    async def _phase_compute_plan(self, node: Node, state: ExecutionState):
-        """Compute first (owner's ruling, 2026-12-07): the answering model writes
-        programs for the asks that need computing, the harness runs them with no
-        network (engine/compute_first.py), and the answer reads their output.
-        Skipped, with the reason recorded, unless the owner turned computation on,
-        triage named mathematics, and a sandbox can be made here; the answer is
-        then written exactly as before."""
-        from autornd.engine.compute_check import isolation_available
-        from autornd.engine.compute_first import run_compute_plan
-        from autornd.models.verdicts import ComputePlanVerdict, domain_key
+    async def _phase_progress(self, node: Node, state: ExecutionState):
+        """The progress check (owner's ruling, 2026-12-07, solve to completion).
 
-        def skip(reason: str):
-            return ComputePlanVerdict(skipped=True, reason=reason), []
+        Ends the loop when the answer is truly green: the review held and the
+        answer says it is done and green. Ends it when no review ran, since
+        there is nothing to revise against. From the second round on, asks an
+        outside model on the recompute tier whether the answer is improving,
+        and ends the loop when it says no and names nothing fixed. Otherwise
+        the loop goes on, and the premium limit bounds it."""
+        from autornd.engine.progress import judge_progress, not_finished_cause
+        from autornd.models.verdicts import ComputeCheckVerdict, ProgressVerdict
 
-        if not settings.compute_check_enabled:
-            return skip("computation is off (COMPUTE_CHECK_ENABLED)")
-        if "mathematics" not in {domain_key(d) for d in self._triage(state).domains or []}:
-            return skip("triage named no mathematics domain")
-        if not isolation_available():
-            return skip("no sandbox with no network and none of the server's files "
-                        "can be made here")
-        lead, _ = phases.select_lead(self._resolve_who(node, state), None)
-        verdict, responses = await run_compute_plan(
-            self.client, lead, state.request, phases.render_asks(self._anchored_asks(state)),
-            max_tokens=self._max_tokens(node),
-            # Owner's ruling of 2026-12-07 (compute agent): with the compute tier
-            # set, the premium model specifies and the compute tier writes and fixes.
-            agent=self.client.compute_model() is not None)
-        return ComputePlanVerdict.model_validate(verdict), responses
+        check = ComputeCheckVerdict.model_validate(state.outputs.get("compute_check") or {
+            "skipped": True, "reason": "no review ran"})
+        implement = state.outputs.get("implement")
+        if check.skipped:
+            return ProgressVerdict(skipped=True, reason=f"no review ran: {check.reason}",
+                                   end_loop=True), []
+        validated = (check.outcome == "held" and bool(getattr(implement, "done", False))
+                     and bool(getattr(implement, "green", False)))
+        if validated:
+            return ProgressVerdict(validated=True, end_loop=True,
+                                   reason="the review held and the answer is done and green"), []
+        if check.outcome == "held":
+            # Nothing the review named to revise against: the answer's own open
+            # point is the next round's red cause.
+            self._log_failure({"iteration": state.iteration,
+                               "red_cause": not_finished_cause(implement)})
+        rounds = self._review_rounds
+        rounds.append({"iteration": state.iteration,
+                       "summary": getattr(implement, "summary", "") or "",
+                       "problems": list(check.claims or [])})
+        if len(rounds) < 2:
+            return ProgressVerdict(reason="the first round; nothing to compare yet"), []
+        if self.client.recompute_model() is None:
+            return ProgressVerdict(reason="no model on the recompute tier to judge progress"), []
+        judged, responses = await judge_progress(
+            self.client, state.request, rounds[-2], rounds[-1])
+        stop = not judged["progress"] and not judged["fixed"]
+        return ProgressVerdict(called=True, end_loop=stop, **judged,
+                               reason=("no progress and nothing fixed" if stop
+                                       else "the answer is improving")), responses
 
     async def _phase_compute_check(self, node: Node, state: ExecutionState):
         """The compute check (owner's ruling, 2026-12-03): a model on the check
@@ -1373,8 +1385,14 @@ class PhaseRunner:
 
         if not settings.compute_check_enabled:
             return skip("the compute check is off (COMPUTE_CHECK_ENABLED)")
-        if self.client.check_model() is None:
-            return skip("no model configured for the check tier")
+        args = getattr(node, "args", None) or {}
+        # linear3 (owner's ruling, 2026-12-07): the first reviewer is the
+        # recompute tier, and the check tier then reviews the answer and it.
+        function = "recompute" if args.get("reviewer") == "recompute" else "check"
+        model = (self.client.recompute_model() if function == "recompute"
+                 else self.client.check_model())
+        if model is None:
+            return skip(f"no model configured for the {function} tier")
         if "mathematics" not in {domain_key(d) for d in self._triage(state).domains or []}:
             return skip("triage named no mathematics domain")
         implement = state.outputs.get("implement")
@@ -1384,16 +1402,23 @@ class PhaseRunner:
         review = bool((getattr(node, "args", None) or {}).get("review"))
         if review:
             # Owner's ruling of 2026-12-07 (check review): the check model reads
-            # the completion critically, with the programs' real output, and
-            # writes no program. The answer's typed claims go with its text.
-            from autornd.engine.compute_first import render_programs_for_review
+            # the completion critically and writes no program. The answer's typed
+            # claims go with its text.
             claims = {k: getattr(implement, k, None) for k in ("answered", "proved", "results")}
             text = answer + "\n\nTHE ANSWER'S TYPED CLAIMS:\n" + json.dumps(
                 claims, default=lambda o: o.model_dump() if hasattr(o, "model_dump") else str(o),
                 ensure_ascii=False)
+            earlier = args.get("after")
+            if earlier:
+                # Each step checks the last: the earlier reviewer's findings go
+                # with the answer, to confirm or reject, never to copy.
+                found = state.outputs.get(earlier) or {}
+                named = (found.get("claims") if isinstance(found, dict) else None) or []
+                text += ("\n\nA FIRST REVIEWER'S FINDINGS (it can be wrong; list one as a "
+                         "problem only if you confirm it yourself, and add any it missed):\n"
+                         + ("\n".join(f"- {c}" for c in named) or "- (it found none)"))
             verdict, responses = await run_compute_review(
-                self.client, state.request, text,
-                render_programs_for_review(state.outputs.get("compute_plan")))
+                self.client, state.request, text, function=function)
         else:
             verdict, responses = await run_compute_check(self.client, state.request, answer)
         checked = ComputeCheckVerdict.model_validate(verdict)

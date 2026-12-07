@@ -900,7 +900,6 @@ async def run_implement(
     earlier_attempts: str = "",
     outcomes: bool = False,
     strict_asks: bool = False,
-    computed: str = "",
 ) -> tuple[ImplementVerdict, list[ModelResponse]]:
     from autornd.profiles import framing, get_profile
     f = framing()
@@ -1082,7 +1081,7 @@ If an ask cannot be honestly answered with the grounding available, name it by i
 Answer the request, and include the plan's falsifiers, kill triggers or assumption tables only if the request asks for them.
 {open_points_block}{feasibility_block}
 {feedback}
-{context_block}{computed}
+{context_block}
 
 Return JSON with:
 - reasoning: fill this FIRST, before every other field. Think step by step here — how you will satisfy each ask, and, critically, verify that every numeric value you will state agrees with every threshold, bound and other value in the deliverable (the failure this guards against is a value that violates a limit the same deliverable sets, e.g. a computed figure exceeding a stated threshold). If a previous implementation is shown above, state exactly what was inconsistent, why its logic was wrong, and the specific change you will make to fix it WITHOUT breaking what already passed. This field is a private scratchpad: it is not the deliverable and is not read downstream.
