@@ -374,7 +374,7 @@ async def run_compute_check(client, question: str, answer: str) -> tuple[dict, l
         # Run 1 on kaylab (2026-12-07): the check model, a reasoning model, spent
         # the default 16,384 tokens thinking about a long answer and returned no
         # text. The plan-sized ceiling is billed only when used.
-        max_tokens=settings.plan_max_tokens,
+        max_tokens=settings.compute_check_max_tokens,
         # The owner, 2026-12-07: the check model reasons at its top effort.
         reasoning={"effort": _top_effort()},
     )
@@ -473,7 +473,7 @@ async def run_compute_review(client, question: str, answer: str,
                                           programs=programs or "(none ran)"),
         schema=CheckReview,
         temperature=0.0,
-        max_tokens=settings.plan_max_tokens,
+        max_tokens=settings.compute_check_max_tokens,
         # The owner, 2026-12-07: the check model reasons at its top effort.
         reasoning={"effort": _top_effort()},
     )

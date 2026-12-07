@@ -105,7 +105,7 @@ class TestRunningThePrograms:
         assert f"{settings.compute_check_seconds} seconds" in lead.prompt
         assert "1. Give the bound" in lead.prompt and REQUEST in lead.prompt
         assert lead.kw["schema"] is ProgramPlan
-        assert lead.kw["reasoning"] == {"effort": "max"}
+        assert lead.kw["reasoning"] == {"effort": "xhigh"}
 
     @pytest.mark.skipif(not isolation_available(), reason="no sandbox can be made here")
     async def test_a_real_program_runs_in_the_sandbox(self, monkeypatch):
@@ -235,7 +235,7 @@ class TestTheRepairsOfRunOne:
 
         monkeypatch.setattr(compute_check, "run_isolated", ran)
         await compute_check.run_compute_check(Client(), "q", "a")
-        assert seen["max_tokens"] == settings.plan_max_tokens
+        assert seen["max_tokens"] == settings.compute_check_max_tokens
 
 
 def test_the_skip_of_each_compute_node_has_every_field_a_loop_reads():

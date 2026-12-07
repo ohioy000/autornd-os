@@ -866,13 +866,11 @@ THE PREVIOUS ATTEMPT LEFT THESE SUCCESS CRITERIA UNMET — satisfy each one:
 # ruling, 2026-12-03: hard problems get "way more context", budgeted). Run 11's
 # answer misread one definition in its question; the smallest case did not show
 # the error and the next one did.
-# The reasoning effort the premium answer and the check model ask for: the top
-# one. The owner said max on 2026-12-04, and again on 2026-12-07 for both models.
-# "xhigh" was used from 2026-12-04, when a capped probe showed the serving accept
-# it; the provider catalogue on 2026-12-07 lists the premium model's efforts as
-# max, high, low and none, with no xhigh, and the check model's as max, xhigh,
-# high, medium and low, so "max" is the top on both.
-TOP_EFFORT = "max"
+# The reasoning effort the premium answer and the check model ask for. The
+# owner's default is "xhigh" until further notice (2026-12-07): "max" on run 5
+# (R1 on kaylab) cost about three times as much ('$1.62' for the run), and the
+# owner decides any change to it. The tiers are low, high, xhigh and max.
+TOP_EFFORT = "xhigh"
 
 
 PREMIUM_WORK_NOTE = """

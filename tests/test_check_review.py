@@ -58,7 +58,7 @@ class TestTheReviewsVerdict:
         user = client.seen["user_message"]
         assert "THE REQUEST" in user and "THE ANSWER" in user and "PROGRAM OUTPUT" in user
         assert client.seen["function"] == "check"
-        assert client.seen["max_tokens"] == settings.plan_max_tokens
+        assert client.seen["max_tokens"] == settings.compute_check_max_tokens
 
     async def test_no_programs_is_said_plainly(self):
         client = Client({"flawed": False})
@@ -144,15 +144,15 @@ class TestTheWorkflowReviews:
 
 @pytest.mark.asyncio
 class TestTheTopEffort:
-    """The owner, 2026-12-07: both the premium answer and the check model reason
-    at their top effort, which the provider catalogue lists as "max" for both."""
+    """The owner, 2026-12-07: both the premium answer and the check model ask
+    for the owner's default effort, xhigh, until further notice."""
 
-    async def test_the_review_asks_for_max(self):
+    async def test_the_review_asks_for_the_default_effort(self):
         client = Client({"flawed": False})
         await run_compute_review(client, "q", "a", "")
-        assert client.seen["reasoning"] == {"effort": "max"}
+        assert client.seen["reasoning"] == {"effort": "xhigh"}
 
-    async def test_the_program_check_asks_for_max(self, monkeypatch):
+    async def test_the_program_check_asks_for_the_default_effort(self, monkeypatch):
         client = Client({"claims": [], "script": "exit 2"})
 
         async def ran(script, seconds=None, memory_mb=None):
@@ -160,4 +160,12 @@ class TestTheTopEffort:
 
         monkeypatch.setattr(compute_check, "run_isolated", ran)
         await compute_check.run_compute_check(client, "q", "a")
-        assert client.seen["reasoning"] == {"effort": "max"}
+        assert client.seen["reasoning"] == {"effort": "xhigh"}
+
+
+def test_the_check_models_ceiling_is_its_own_and_above_the_plans():
+    """Run 4 on kaylab: at the plan ceiling the check model returned no text."""
+    from autornd.config import Settings
+    assert Settings.model_fields["compute_check_max_tokens"].default == 65536
+    assert (Settings.model_fields["compute_check_max_tokens"].default
+            > Settings.model_fields["plan_max_tokens"].default)
