@@ -945,8 +945,8 @@ def _gaps(verdicts: list[tuple[str, Any]], request: str) -> list[str]:
     if check and check.get("outcome") == "failed" and check.get("mode") == "review":
         # Owner's ruling of 2026-12-07 (check review): the review's problems.
         named = "; ".join(str(c) for c in check.get("claims") or [])
-        out.append("A second model reviewing this answer against the request and its "
-                   "programs' output found problems" + (f": {named}" if named else "")
+        out.append("A second model reviewing this answer against the request "
+                   "found problems" + (f": {named}" if named else "")
                    + ". They are in the run's compute_check record.")
     elif check and check.get("outcome") == "failed":
         tested = "; ".join(str(c) for c in check.get("claims") or [])

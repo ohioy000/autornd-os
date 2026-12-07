@@ -66,13 +66,13 @@ class TestThePrompt:
 
 class TestTheWorkflows:
     def test_mathematics_turns_it_on(self):
-        node = next(n for n in load(ROOT / "workflows" / "mathematics.yaml").nodes
+        node = next(n for n in load(ROOT / "workflows" / "exhaustive_deep.yaml").nodes
                     if n.id == "asks")
         assert node.args.get("menu_kinds") is True
 
     def test_no_other_workflow_does(self):
         for path in sorted((ROOT / "workflows").glob("*.yaml")):
-            if path.stem == "mathematics":
+            if path.stem in ("exhaustive_deep", "linear3"):
                 continue
             for node in load(path).nodes:
                 assert not node.args.get("menu_kinds"), (path.name, node.id)
@@ -92,7 +92,7 @@ class TestTheAdapterPassesIt:
         runner = PhaseRunner.__new__(PhaseRunner)
         runner.client = None
         runner._max_tokens = lambda node: None
-        node = next(n for n in load(ROOT / "workflows" / "mathematics.yaml").nodes
+        node = next(n for n in load(ROOT / "workflows" / "exhaustive_deep.yaml").nodes
                     if n.id == "asks")
         state = type("S", (), {"request": REQUEST})()
         await runner._phase_asks(node, state)

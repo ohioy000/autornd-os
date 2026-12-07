@@ -445,33 +445,20 @@ class ComputeCheckVerdict(BaseModel):
     output: str = ""
 
 
-class ComputedProgram(BaseModel):
-    """One program the compute-first step ran (owner's ruling, 2026-12-07;
-    engine/compute_first.py). `finished` is its exit status 0, never its words."""
+class ProgressVerdict(BaseModel):
+    """The progress check's record in the mathematics loop (owner's ruling,
+    2026-12-07; engine/progress.py). `end_loop` is what the loop reads: true
+    when the answer is truly green (`validated`), when no review ran, or when
+    the judge said no progress and named nothing fixed."""
 
-    asks: list[int] = Field(default_factory=list)
-    purpose: str = ""
-    # The premium model's specification and the compute tier's attempts, when
-    # the compute tier wrote the program (compute agent, 2026-12-07).
-    spec: str = ""
-    attempts: int = 1
-    script: str = ""
-    finished: bool = False
-    exit_code: int | None = None
-    output: str = ""
-    note: str = ""
-
-
-class ComputePlanVerdict(BaseModel):
-    """The compute-first step's record: the programs the answering model wrote
-    and what running them came to. Empty when skipped, and `reason` says why;
-    `dropped` counts programs past the limit, which were not run."""
-
-    skipped: bool
+    skipped: bool = False
     reason: str = ""
-    reasoning: str = ""
-    programs: list[ComputedProgram] = Field(default_factory=list)
-    dropped: int = 0
+    validated: bool = False
+    called: bool = False
+    progress: bool | None = None
+    fixed: list[str] = Field(default_factory=list)
+    unchanged: list[str] = Field(default_factory=list)
+    end_loop: bool = False
 
 
 class ImplementVerdict(BaseModel):

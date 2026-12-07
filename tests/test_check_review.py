@@ -1,10 +1,8 @@
 """The critical review in the mathematics workflow (owner's ruling of 2026-12-07).
 
-Where the answer was computed first, the check model writes no program of its
-own: it reads the completion critically against the request and the programs'
-real output. It fails only when it says the answer is flawed and names a
-problem, and a failure sends the answer back for its one revision, as the
-check rounds do. The default workflow keeps the program check.
+In the mathematics workflow the check model writes no program: it reads the
+completion critically against the request. It fails only when it says the answer is flawed and names a
+problem, and a failure sends the answer back for a revision. The default workflow keeps the program check.
 
 Provider-free: the review's reply is scripted; the workflow tests run the real
 graph and engine behind the recording double of tests/test_domain_workflow.py.
@@ -15,7 +13,7 @@ from __future__ import annotations
 import pytest
 
 from autornd.config import settings
-from autornd.engine import compute_check, compute_first
+from autornd.engine import compute_check
 from autornd.engine.compute_check import Ran, render_review_failure, run_compute_review
 from autornd.engine.workflow import WorkflowEngine
 from autornd.models.verdicts import ComputeCheckVerdict
@@ -23,7 +21,6 @@ from autornd.models.workflow import WorkflowStatus
 from tests.test_domain_workflow import DEFAULT, REQUEST, WRITES, _double
 
 PROBLEM = {"where": "ask 1", "problem": "the count includes the empty set"}
-PLAN_WORDS = "You are preparing the computations for a mathematics request"
 
 
 class Client:
@@ -39,31 +36,27 @@ class Client:
 class TestTheReviewsVerdict:
     async def test_a_named_flaw_fails(self):
         client = Client({"flawed": True, "problems": [PROBLEM]})
-        verdict, _ = await run_compute_review(client, "q", "a", "Program 1 ...")
+        verdict, _ = await run_compute_review(client, "q", "a")
         assert verdict["outcome"] == "failed" and verdict["mode"] == "review"
         assert verdict["claims"] == ["ask 1: the count includes the empty set"]
 
     async def test_a_flaw_with_nothing_named_holds(self):
-        verdict, _ = await run_compute_review(Client({"flawed": True}), "q", "a", "")
+        verdict, _ = await run_compute_review(Client({"flawed": True}), "q", "a")
         assert verdict["outcome"] == "held"
 
     async def test_a_sound_answer_holds(self):
         verdict, _ = await run_compute_review(
-            Client({"flawed": False, "problems": [PROBLEM]}), "q", "a", "")
+            Client({"flawed": False, "problems": [PROBLEM]}), "q", "a")
         assert verdict["outcome"] == "held"
 
-    async def test_the_prompt_carries_the_request_programs_and_answer(self):
+    async def test_the_prompt_carries_the_request_and_answer_and_no_programs(self):
         client = Client({"flawed": False})
-        await run_compute_review(client, "THE REQUEST", "THE ANSWER", "PROGRAM OUTPUT")
+        await run_compute_review(client, "THE REQUEST", "THE ANSWER")
         user = client.seen["user_message"]
-        assert "THE REQUEST" in user and "THE ANSWER" in user and "PROGRAM OUTPUT" in user
+        assert "THE REQUEST" in user and "THE ANSWER" in user
+        assert "PROGRAM" not in user.upper().replace("PROGRAMS", "")
         assert client.seen["function"] == "check"
         assert client.seen["max_tokens"] == settings.compute_check_max_tokens
-
-    async def test_no_programs_is_said_plainly(self):
-        client = Client({"flawed": False})
-        await run_compute_review(client, "q", "a", "")
-        assert "(none ran)" in client.seen["user_message"]
 
 
 def test_the_red_cause_names_each_problem_and_allows_a_reasoned_rebuttal():
@@ -93,45 +86,30 @@ class TestTheWorkflowReviews:
         monkeypatch.setattr(settings, "autornd_workflow", "answer-and-recompute")
         monkeypatch.setattr(settings, "compute_check_enabled", True)
         monkeypatch.setattr(compute_check, "_isolation", True)
-        monkeypatch.setattr(compute_first, "available_tools", lambda: [])
         monkeypatch.setattr(OpenRouterClient, "check_model", lambda self: "vendor/check")
         self.reviewed, self.programmed = [], []
 
-        async def ran(script, seconds=None, memory_mb=None):
-            return Ran("held", 0, "ask 1: 12")
-
-        async def review(client, question, answer, programs):
-            self.reviewed.append((answer, programs))
+        async def review(client, question, answer, function="check"):
+            self.reviewed.append(answer)
             return {"skipped": False, "mode": "review", "outcome": "held"}, []
 
         async def program(client, question, answer):
             self.programmed.append(answer)
             return {"skipped": False, "outcome": "held", "exit_code": 0}, []
 
-        monkeypatch.setattr(compute_first, "run_isolated", ran)
         monkeypatch.setattr(compute_check, "run_compute_review", review)
         monkeypatch.setattr(compute_check, "run_compute_check", program)
         client, calls = _double()
-        inner = client.chat_json.side_effect
-
-        async def chat_json(function, system_prompt, user_message, **kw):
-            data, response = await inner(function, system_prompt, user_message, **kw)
-            if user_message.startswith(PLAN_WORDS):
-                data = {"programs": [{"asks": [1], "script": "echo ask 1: 12"}]}
-            return data, response
-
-        client.chat_json.side_effect = chat_json
         row = await WorkflowEngine(client, db_session).execute(
             REQUEST, workflow_file=workflow_file)
         return row, [c for c in calls if c["user"].startswith(WRITES)]
 
-    async def test_the_mathematics_check_reviews_with_the_programs_output(
+    async def test_the_mathematics_check_reviews_the_answer(
             self, db_session, monkeypatch):
         row, _ = await self._run(db_session, monkeypatch)
         assert self.programmed == []
         assert len(self.reviewed) == 1
-        answer, programs = self.reviewed[0]
-        assert "ask 1: 12" in programs and "echo ask 1: 12" in programs
+        answer = self.reviewed[0]
         assert "THE ANSWER'S TYPED CLAIMS" in answer and '"answered"' in answer
         assert row.status is WorkflowStatus.COMPLETED, row.error
 
@@ -149,7 +127,7 @@ class TestTheTopEffort:
 
     async def test_the_review_asks_for_the_default_effort(self):
         client = Client({"flawed": False})
-        await run_compute_review(client, "q", "a", "")
+        await run_compute_review(client, "q", "a")
         assert client.seen["reasoning"] == {"effort": "xhigh"}
 
     async def test_the_program_check_asks_for_the_default_effort(self, monkeypatch):

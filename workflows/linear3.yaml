@@ -1,0 +1,253 @@
+name: linear3
+description: >
+  A second mathematics workflow (owner's ruling of 2026-12-07,
+  linear3): the same base as exhaustive_deep, but linear. The
+  premium model answers once; the recompute tier reviews the answer
+  critically; the check tier then reviews the answer and that first
+  review, confirming or rejecting each finding and adding what it
+  missed. Each step checks the last, nothing loops, and the run
+  finishes at the end. A problem the last review names is a caution
+  on the delivery. A request reaches it only by naming it.
+
+# Ruling D55 (2): a request may name this workflow.
+offered: true
+
+nodes:
+  # ── classify ────────────────────────────────────────────────────
+  - id: triage
+    kind: ai
+    tier: triage
+    prompt: triage
+    schema: TriageVerdict
+
+  # Ruling D51 (1): the asks node, on the triage tier. A model
+  # proposes what the request asks, quoted verbatim, each with its
+  # kind; the free check below keeps only what occurs in the
+  # request and counts every other quote as not anchored.
+  - id: asks
+    kind: ai
+    tier: triage
+    prompt: asks
+    schema: AsksVerdict
+    depends_on: [triage]
+    args:
+      # Owner's ruling of 2026-12-06 (per-workflow tuning): file a menu's
+      # options as values and the ground rules as formats. Runs 57, 60 and 87
+      # filed them inconsistently (engine/phases.py, MENU_KINDS_INSTRUCTION).
+      menu_kinds: true
+
+  - id: asks_anchored
+    kind: check
+    check: asks_anchored
+    args:
+      asks: asks.asks
+      request: request
+    depends_on: [asks]
+
+  # Grounding, assembled deterministically — the same node as
+  # full-team's, because it is the same job.
+  - id: context
+    kind: check
+    check: build_context
+    depends_on: [asks_anchored]
+    # Owner's ruling of 2026-11-21 (option C): the lookup is given the anchored asks, searches the
+    # pages it read in full for the words each ask's answer would be printed with, and the grounding
+    # carries a proof of absence for each page that has none. For such an ask the answer may say
+    # "none stated" (not_stated) and blocked_check refuses the claim for any ask with no proof;
+    # without a proof the prompt is unchanged and an unanswerable ask is blocked_on. full-team's
+    # file is pinned as the graph arm E ran (D55 (2)), so it has no such arg and is unchanged.
+    args:
+      none_stated: true
+      # Owner's ruling of 2026-12-07: the page readers escape the backslashes
+      # of the formulas they copy, so their JSON parses. Run 6 lost four
+      # readings to "Invalid \escape" on mathematics pages. Only this
+      # workflow's readers are told; the base parser is unchanged.
+      escape_formulas: true
+
+  # ── decision switches, before the answer ─────────────────────────
+  # The switch that reads the request alone: does it need a calculation
+  # (live: it decides whether the recompute step runs). Advisory: a
+  # failure or a cut is a recorded skip and the answer is written all
+  # the same.
+  - id: request_switches
+    kind: ai
+    tier: decision
+    prompt: switches
+    advisory: true
+    args:
+      ask: [needs_calculation]
+    depends_on: [context]
+
+  # ── answer ───────────────────────────────────────────────────────
+  # The one answer, on the engineering tier, from the request and
+  # the asks with no plan. The implement prompt omits its 'Plan:'
+  # section here: the task line reads 'Produce the answer to the
+  # following request.' Ruling D53: args: {results: true} adds the
+  # results instruction — one typed entry per ask of kind value or
+  # verdict — which the recompute vote compares against. The
+  # instruction is gated on this arg, so no other workflow's
+  # implement prompt changes.
+  - id: implement
+    kind: ai
+    tier: engineering
+    # Owner's ruling of 2026-12-05: the mathematics lead, named outright.
+    # The role's own tier (premium) is the one the call runs on.
+    specialist: applied_mathematician
+    prompt: implement
+    schema: ImplementVerdict
+    max_tokens: plan_max_tokens    # the deliverable is plan-sized; 16k truncated it twice (073, 075)
+    depends_on: [context, request_switches]
+    args:
+      results: true
+      # Owner's ruling of 2026-11-21: a cut-off answer is written again, three
+      # more times at most, "to have slack for the routers".
+      cut_retries: 3
+      # Owner's ruling of 2026-12-05 (three outcomes): the answer names the asks
+      # it answers (answered) and the lemmas it proves (proved).
+      outcomes: true
+      # Owner's ruling of 2026-12-06 (strict ask numbers): every answered and
+      # blocked_on entry carries its ask's number in its ask field, and an
+      # answer with an unnumbered entry is written again once (runs 48, 53, 56).
+      strict_asks: true
+      ask_retries: 1
+
+  # linear3 (owner's ruling, 2026-12-07): each step checks the last. The
+  # recompute tier reviews the answer; the check tier reviews the answer and
+  # the first review. Advisory: a skip or failure is recorded, never a status.
+  - id: first_review
+    kind: ai
+    tier: recompute
+    prompt: compute_check
+    schema: ComputeCheckVerdict
+    advisory: true
+    args:
+      review: true
+      reviewer: recompute
+    depends_on: [implement]
+
+  # The gates and free checks wait for both reviews, so the run finishes at
+  # the end of the line and a review is never cut off by a gate (linear3).
+  # Ruling D51 (5): the implementer's honest-refusal channel. An
+  # entry that names an ask ends the run blocked — this workflow
+  # has no escalation sub-graph to route to, and an unmet ask is a
+  # terminal fact, not an iteration. An entry naming no ask is a
+  # note: counted, never blocking, routed nowhere.
+  - id: blocked_check
+    kind: check
+    check: blocked_on_unmet
+    args:
+      blocked_on: implement.blocked_on
+      asks: asks_anchored.anchored
+      request: request
+      # Owner's ruling of 2026-12-06 (strict ask numbers): an open entry with
+      # no ask number is an open ask, not a note, and the run completes only
+      # with an ask answered by number. Run 56 completed with none answered.
+      strict: true
+    depends_on: [compute_check]
+
+  # Owner's ruling of 2026-12-05 (three outcomes): a run that answers no ask but
+  # proves a lemma or reduction ends partial, before the blocked gate can end it
+  # blocked. blocked_check passes when at least one ask is answered.
+  - id: partial_gate
+    kind: gate
+    condition: not blocked_check.partial
+    depends_on: [blocked_check]
+    on_fail: partial
+    on_fail_reason: "Partial: no ask answered, but the answer proves a lemma or reduction"
+  - id: blocked_gate
+    kind: gate
+    condition: blocked_check.passed == true
+    depends_on: [blocked_check, partial_gate]
+    on_fail: blocked
+    on_fail_reason: "Implementation blocked on an ask it cannot satisfy"
+
+  # A cut-off answer is not a finished one. By the owner's word of
+  # 2026-11-13 ("yes to all 3"): golden batch 1's Q6 r2 stopped
+  # mid-sentence at character 1948, naming no gate, and shipped as done.
+  # A free check on the answer's last line; when it finds the text cut
+  # off, the run ends blocked with that reason, the answer is kept as
+  # the candidate, and the recompute is not paid for. The implement node
+  # writes a cut-off answer again before this gate sees it (cut_retries, the
+  # owner's word of 2026-11-21), so the gate ends the run only when every
+  # attempt was cut.
+  - id: answer_end
+    kind: check
+    check: answer_ends_whole
+    args:
+      text: implement.summary
+    depends_on: [compute_check]
+
+  - id: answer_end_gate
+    kind: gate
+    condition: answer_end.passed == true
+    depends_on: [answer_end]
+    on_fail: blocked
+    on_fail_reason: "Answer incomplete: it ends mid-sentence"
+
+  # The free checks, before the recompute. If the implementation
+  # does not even mention an anchored ask, no recompute is needed
+  # to know the answer is incomplete — but the run completes
+  # either way: these checks are notes, and the vote is a note on
+  # top of them.
+  - id: coverage
+    kind: check
+    check: criteria_addressed
+    args:
+      criteria: asks_anchored.quotes
+      text: implement.summary
+      # The review of 2026-10-14: when nothing anchors, the ask
+      # is the whole request, and word presence cannot judge a
+      # whole request — coverage is passed and unchecked, a note.
+      fallback: asks_anchored.fallback
+    depends_on: [compute_check]
+
+  # Ruling D51 (4): the reference is the request's stated figures,
+  # never a plan — there is no plan here at all.
+  - id: consistency
+    kind: check
+    check: numbers_consistent
+    args:
+      reference: request
+      implementation: implement.summary
+    depends_on: [compute_check]
+
+  # Owner's ruling of 2026-12-05: no recompute in the mathematics
+  # workflow. Three blind samples cannot re-prove a theorem: on run 51
+  # all three answered "unresolved" or "not established" to a question
+  # the answer proved, and under the three-outcome rule a vote that
+  # disagrees on a claimed ask blocks the run. The recompute, its vote,
+  # and the claims check that reads the vote are left out; the honest-
+  # refusal gate, the free checks and the compute check stay.
+
+  # ── decision switches, after the answer ─────────────────────────
+  # The switches declared in switches/default.yaml that read the
+  # finished answer: does each text ask the vote flagged say the same
+  # thing as the samples, does each quote found on its page state an
+  # answer to its question. One request on the optional decision tier.
+  # Both are live as labels on the delivery (the owner, 2026-11-14);
+  # nothing blocks, routes or revises on them. The run's status is
+  # decided without this node; with no decision tier it skips.
+  # same_meaning is first: a request asks at most MAX_QUESTIONS, and
+  # its few items must not be the ones cut.
+  # The last step: the check tier reviews the answer and the first review
+  # (owner's ruling, 2026-12-07, linear3). Off unless COMPUTE_CHECK_ENABLED
+  # and MODEL_CHECK are set; a problem it names is a caution on the delivery.
+  - id: compute_check
+    kind: ai
+    tier: check
+    prompt: compute_check
+    schema: ComputeCheckVerdict
+    advisory: true
+    args:
+      review: true
+      after: first_review
+    depends_on: [first_review]
+  - id: answer_switches
+    kind: ai
+    tier: decision
+    prompt: switches
+    advisory: true
+    args:
+      # same_meaning reads the recompute vote, which this workflow has not.
+      ask: [quote_answers]
+    depends_on: [consistency, answer_end_gate]

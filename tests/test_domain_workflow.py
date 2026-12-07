@@ -4,7 +4,7 @@ Each domain gets its own wiring. A profile's domain entry may name an offered
 workflow (`workflow:` beside `lead:`); a request that names no workflow runs
 the default until triage names its domain, then goes on in the workflow its
 first domain names, keeping triage's verdict. A workflow the request names
-itself is run as named. The first is mathematics: `workflows/mathematics.yaml`
+itself is run as named. The first is mathematics: `workflows/exhaustive_deep.yaml`
 is answer-and-recompute with the answer written by applied_mathematician,
 named outright, on the premium tier, and with no recompute.
 
@@ -40,7 +40,7 @@ from tests.conftest import make_mock_response, seal_double
 from tests.test_graph import ScriptedRunner
 
 ROOT = Path(__file__).resolve().parent.parent
-MATHEMATICS = ROOT / "workflows" / "mathematics.yaml"
+MATHEMATICS = ROOT / "workflows" / "exhaustive_deep.yaml"
 DEFAULT = ROOT / "workflows" / "answer-and-recompute.yaml"
 
 
@@ -51,7 +51,7 @@ def _triage(*domains: str, specialists=("research_mathematician",)) -> TriageVer
 
 class TestTheProfileNamesTheWorkflow:
     def test_mathematics_names_its_own_workflow(self):
-        assert get_profile().get_domain_workflow("mathematics") == "mathematics"
+        assert get_profile().get_domain_workflow("mathematics") == "exhaustive_deep"
 
     def test_a_domain_that_names_none_has_none(self):
         assert get_profile().get_domain_workflow("backend") is None
@@ -84,7 +84,7 @@ class TestTheProfileNamesTheWorkflow:
         assert Path(path).stem == "verify-first"
 
     def test_a_run_already_in_the_named_workflow_stays(self):
-        assert domain_workflow(_triage("mathematics"), "mathematics") is None
+        assert domain_workflow(_triage("mathematics"), "exhaustive_deep") is None
 
     def test_no_domain_keeps_the_run_where_it_is(self):
         assert domain_workflow(_triage(), "answer-and-recompute") is None
@@ -119,21 +119,21 @@ class TestTheMathematicsWorkflow:
         dropped = {"recompute", "recompute_vote", "claims_hold", "claims_gate"}
         # Owner's ruling of 2026-12-06 (check rounds): one node added, the loop
         # that runs the answer and its compute check together. Owner's ruling of
-        # 2026-12-07 (compute first): one more, the programs run before the answer.
-        added = {"solve_loop", "compute_plan"}
+        # 2026-12-07 (solve to completion): one more, the progress check.
+        added = {"solve_loop", "progress"}
         assert [i for i in maths.ids if i not in added] == [
             i for i in default.ids if i not in dropped]
         by_id = {n.id: n for n in default.nodes}
         for a in maths.nodes:
             if a.id == "solve_loop":
-                assert a.body == ["implement", "compute_check"]
-                assert a.max_iterations == 2
-                assert "compute_plan" in a.depends_on
-                continue
-            if a.id == "compute_plan":
-                assert a.specialist == "applied_mathematician"
-                assert a.prompt == "compute_plan" and a.advisory is True
+                assert a.body == ["implement", "compute_check", "progress"]
+                assert a.until == "progress.end_loop == true"
+                assert a.max_iterations == 50
                 assert a.depends_on == ["context", "request_switches"]
+                continue
+            if a.id == "progress":
+                assert a.tier == "recompute" and a.prompt == "progress"
+                assert a.advisory is True and a.depends_on == []
                 continue
             b = by_id[a.id]
             if b.depends_on == ["implement"]:
@@ -148,9 +148,7 @@ class TestTheMathematicsWorkflow:
             if a.id == "implement":
                 assert a.specialist == "applied_mathematician"
                 assert b.specialist == "lead"
-                assert a.args == {**b.args, "strict_asks": True, "ask_retries": 1,
-                                  "computed": True}
-                assert a.depends_on == [*b.depends_on, "compute_plan"]
+                assert a.args == {**b.args, "strict_asks": True, "ask_retries": 1}
                 continue
             if a.id == "asks":
                 # Owner's ruling of 2026-12-06: menu options are values.
@@ -182,8 +180,7 @@ class TestTheMathematicsWorkflow:
 
     def test_the_named_writer_is_the_premium_mathematician(self):
         from autornd.specialists.registry import get_specialist
-        # The answer and the programs before it (compute first, 2026-12-07).
-        assert pinned_roles(load(MATHEMATICS)) == ["applied_mathematician"] * 2
+        assert pinned_roles(load(MATHEMATICS)) == ["applied_mathematician"]
         assert get_specialist("applied_mathematician").router_function == "premium"
         assert pinned_roles(load(DEFAULT)) == []
 
@@ -339,7 +336,7 @@ class TestTheEngineHandsOver:
         row, records, implement = await self._run(db_session, monkeypatch)
         assert row.status is WorkflowStatus.COMPLETED, row.error
         assert [r["name"] for r in records] == ["answer-and-recompute",
-                                               "mathematics"]
+                                               "exhaustive_deep"]
         assert records[1]["domain"] == "mathematics"
         assert records[1]["handed_over_from"] == "answer-and-recompute"
         assert len(implement) == 1

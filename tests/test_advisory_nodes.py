@@ -385,12 +385,18 @@ class TestUnchangedElsewhere:
                           # Owner's rulings of 2026-12-05: the mathematics
                           # workflow is answer-and-recompute but for its writer
                           # and with no recompute.
-                          ("mathematics", "answer_switches"),
-                          ("mathematics", "compute_check"),
-                          # Owner's ruling of 2026-12-07 (compute first): the
-                          # programs are evidence for the answer, never a status.
-                          ("mathematics", "compute_plan"),
-                          ("mathematics", "request_switches")]
+                          ("exhaustive_deep", "answer_switches"),
+                          ("exhaustive_deep", "compute_check"),
+                          # Owner's ruling of 2026-12-07 (solve to completion):
+                          # a failed judge never ends the loop or the run.
+                          ("exhaustive_deep", "progress"),
+                          ("exhaustive_deep", "request_switches"),
+                          # linear3 (owner's ruling, 2026-12-07): its two reviews
+                          # are cautions, never a status.
+                          ("linear3", "answer_switches"),
+                          ("linear3", "compute_check"),
+                          ("linear3", "first_review"),
+                          ("linear3", "request_switches")]
 
 
 class TestTheIdent:

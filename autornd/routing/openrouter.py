@@ -546,9 +546,6 @@ class OpenRouterClient:
         # The check tier (owner's ruling, 2026-12-03): same contract; the
         # compute check runs only when it is set.
         **({"check": settings.model_check} if settings.model_check else {}),
-        # The compute tier (owner's ruling, 2026-12-07): same contract; unset,
-        # the premium model writes the programs itself.
-        **({"compute": settings.model_compute} if settings.model_compute else {}),
     }
 
     def __init__(self, api_key: str | None = None, base_url: str | None = None):
@@ -1160,13 +1157,6 @@ class OpenRouterClient:
         (2026-12-03). A pin on this tier for the active profile turns it on.
         """
         return tier_model("check", self.FUNCTION_MODELS.get("check"))
-
-    def compute_model(self) -> str | None:
-        """The compute tier's model, or None when it is not configured.
-
-        No fallback: unset, the premium model writes the programs itself
-        (owner's ruling, 2026-12-07, compute agent)."""
-        return tier_model("compute", self.FUNCTION_MODELS.get("compute"))
 
     def recompute_model(self) -> str | None:
         """The recompute tier's model, or None when it is not configured.
@@ -1967,7 +1957,6 @@ async def check_models() -> dict[str, dict]:
         ("decision", settings.model_decision),
         ("reader", settings.model_reader),
         ("check", settings.model_check),
-        ("compute", settings.model_compute),
     ):
         if model_id:
             configured[tier] = model_id
@@ -2134,7 +2123,4 @@ def rebuild_function_models() -> None:
         # The check tier (owner's ruling, 2026-12-03): same contract; the
         # compute check runs only when it is set.
         **({"check": settings.model_check} if settings.model_check else {}),
-        # The compute tier (owner's ruling, 2026-12-07): same contract; unset,
-        # the premium model writes the programs itself.
-        **({"compute": settings.model_compute} if settings.model_compute else {}),
     }

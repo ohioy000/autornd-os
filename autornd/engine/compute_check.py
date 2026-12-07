@@ -413,20 +413,19 @@ def render_check_failure(verdict) -> str:
         "repeat a failed claim without that reason.")
 
 
-# Owner's ruling of 2026-12-07 (check review): where the answer was computed
-# first, the check model no longer writes its own program. Run 1 on kaylab
-# showed it spending its whole budget re-deriving a long answer, and the
-# programs that matter now run before the answer. It reads the completion
-# critically instead: the request, the programs' real output, and the answer.
+# Owner's ruling of 2026-12-07 (check review): in the mathematics workflow the
+# check model writes no program; it reads the completion critically. Run 1 on
+# kaylab showed it spending its whole budget re-deriving a long answer by its
+# own program. The program steps were removed from the workflow the same day
+# (solve to completion): the answer and this review loop until it holds.
 REVIEW_PROMPT = """\
-You review a mathematical answer critically before it is delivered. Below are a request, the \
-programs the harness ran before the answer was written with their real output, and the answer.
+You review a mathematical answer critically before it is delivered. Below are a request and an \
+answer to it.
 
 Check four things:
-1. Every result the answer states agrees with what a program printed, or with a proof the answer \
-gives. A result no finished program printed and no proof supports is a problem.
-2. Every ask the answer lists as answered is backed by a finished program's output or a complete \
-proof.
+1. Every result the answer states is supported by a proof the answer gives. A result stated \
+without proof, or resting on a computation the answer says was not run, is a problem.
+2. Every ask the answer lists as answered is backed by a complete proof.
 3. The answer reads the request's definitions as the request states them: the objects, the \
 conditions, what is counted and up to what.
 4. Each proof has no gap: no unjustified step, no case left out, no claim assumed that it proves.
@@ -441,9 +440,6 @@ Reply with JSON only:
 
 REQUEST:
 {question}
-
-PROGRAMS RUN BEFORE THE ANSWER:
-{programs}
 
 ANSWER:
 {answer}"""
@@ -464,13 +460,13 @@ class CheckReview(BaseModel):
 
 
 async def run_compute_review(client, question: str, answer: str,
-                             programs: str) -> tuple[dict, list]:
-    """Ask the check model to review the answer and return the verdict and the response."""
+                             function: str = "check") -> tuple[dict, list]:
+    """Ask a reviewer to review the answer and return the verdict and the response.
+    The check tier by default; linear3 (owner, 2026-12-07) first asks the recompute tier."""
     data, response = await client.chat_json(
-        function="check",
+        function=function,
         system_prompt="You review mathematical answers critically. Reply with JSON only.",
-        user_message=REVIEW_PROMPT.format(question=question, answer=answer,
-                                          programs=programs or "(none ran)"),
+        user_message=REVIEW_PROMPT.format(question=question, answer=answer),
         schema=CheckReview,
         temperature=0.0,
         max_tokens=settings.compute_check_max_tokens,
@@ -497,7 +493,7 @@ def render_review_failure(verdict) -> str:
     problems = "\n".join(f"- {c}" for c in (verdict.claims or [])) or "- (none listed)"
     return (
         "The critical review failed: a second model read your answer against the request "
-        "and the programs' output and found these problems:\n"
+        "and found these problems:\n"
         f"{problems}\n"
         "Correct the answer where a problem is real. Where the reviewer is wrong, say so "
         "and show why; do not repeat a point it disputes without that reason.")

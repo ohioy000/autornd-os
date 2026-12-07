@@ -99,14 +99,10 @@ SITE_FUNCTIONS = frozenset({
     # specialist framing, so it is not part of the engineering-leak capture
     # below; only counted here so the call-site inventory stays complete.
     "run_compute_check",
-    # Compute first (owner's ruling, 2026-12-07): the same kind of fixed,
-    # mathematics-only prompt, counted for the same reason.
-    "run_compute_plan",
     # The check's critical review (owner's ruling, 2026-12-07): the same kind.
     "run_compute_review",
-    # The compute agent (owner's ruling, 2026-12-07): the premium model's
-    # specifications and the compute tier's write-and-fix loop, the same kind.
-    "_run_specified", "_agent_program",
+    # The progress check (owner's ruling, 2026-12-07): the same kind.
+    "judge_progress",
 })
 
 # The specialist each seat is given. ENGINEERING_SEATS are the ones the golden
