@@ -709,13 +709,28 @@ def _strict_outcome(base: Result, blocked_on: list[Any] | None,
     numbers = sorted({n for n in (_claimed_ask_number(a, asks)
                                   for a in (answered or []) if a is not None)
                       if n is not None and n not in blocked_numbers})
+    something_proved = any(str(p).strip() for p in (proved or []) if p is not None)
+    # Owner's ruling of 2026-12-06 (substantive asks): a run whose answer
+    # leaves a value or verdict ask open, and answers none, does not complete.
+    # Run 87 ended completed with both value asks open, passing on two ground
+    # rules alone: ask 9 (format, "label each step") and ask 11 (step, "state
+    # what code outputs"). Keyed to the open asks, not to every value ask: on
+    # the recorded runs 51-87 a rule asking "was any value or verdict ask
+    # answered" also failed runs 57 and 61, whose answers were complete but
+    # numbered under a step ask. This rule changes runs 60, 64 and 87 only.
+    substantive = {i for i, a in enumerate(asks, 1)
+                   if _ask_kind(a) in _SUBSTANTIVE_KINDS}
+    if numbers and substantive & blocked_numbers and not substantive & set(numbers):
+        data["answered"] = numbers
+        data["partial"] = something_proved
+        return Result(False, "a value or verdict ask is open and none is answered "
+                      "(answered: ask " + ", ".join(map(str, numbers)) + ")", **data)
     if numbers:
         data["answered"] = numbers
         data["partial"] = False
         return Result(True, base.detail if base.passed else (
             "ask " + ", ".join(map(str, numbers)) + " answered; open: "
             + base.detail), **data)
-    something_proved = any(str(p).strip() for p in (proved or []) if p is not None)
     data["partial"] = something_proved
     data["answered"] = []
     if base.passed:
@@ -726,6 +741,16 @@ def _strict_outcome(base: Result, blocked_on: list[Any] | None,
     else:
         detail = base.detail
     return Result(False, detail, **data)
+
+
+# The ask kinds that are the question itself rather than how to answer it
+# (owner's ruling of 2026-12-06, substantive asks; see _strict_outcome).
+_SUBSTANTIVE_KINDS = frozenset({"value", "verdict"})
+
+
+def _ask_kind(ask: Any) -> str:
+    """An ask's kind by its plain name, whether an AskKind member or a string."""
+    return normalise_key(_ask_field(ask, "kind") or "")
 
 
 def _claimed_ask_number(entry: Any, asks: list[Any]) -> int | None:
