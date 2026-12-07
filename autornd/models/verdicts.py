@@ -442,6 +442,31 @@ class ComputeCheckVerdict(BaseModel):
     output: str = ""
 
 
+class ComputedProgram(BaseModel):
+    """One program the compute-first step ran (owner's ruling, 2026-12-07;
+    engine/compute_first.py). `finished` is its exit status 0, never its words."""
+
+    asks: list[int] = Field(default_factory=list)
+    purpose: str = ""
+    script: str = ""
+    finished: bool = False
+    exit_code: int | None = None
+    output: str = ""
+    note: str = ""
+
+
+class ComputePlanVerdict(BaseModel):
+    """The compute-first step's record: the programs the answering model wrote
+    and what running them came to. Empty when skipped, and `reason` says why;
+    `dropped` counts programs past the limit, which were not run."""
+
+    skipped: bool
+    reason: str = ""
+    reasoning: str = ""
+    programs: list[ComputedProgram] = Field(default_factory=list)
+    dropped: int = 0
+
+
 class ImplementVerdict(BaseModel):
     # Required, and staying required: nothing else in the verdict implies
     # whether the work is finished. The 006 death on this class predated the

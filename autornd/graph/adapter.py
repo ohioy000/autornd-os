@@ -811,6 +811,7 @@ class PhaseRunner:
                 "blockers": list(plan.blockers)}, responses
 
     async def _phase_implement(self, node: Node, state: ExecutionState):
+        from autornd.engine.compute_first import render_computed
         lead = self._resolve_who(node, state)
         last = self.failure_log[-1] if self.failure_log else {}
         # Ruling D57 (1): a revision receives the anchored dissents and
@@ -886,6 +887,11 @@ class PhaseRunner:
                 # Owner's ruling of 2026-12-06: only a node with strict_asks: true is told
                 # to put every ask's number in its ask field.
                 strict_asks=bool(node.args.get("strict_asks", False)),
+                # Owner's ruling of 2026-12-07 (compute first): only a node with
+                # computed: true reads the programs the compute_plan node ran. Empty
+                # when it skipped or ran none, so the prompt is byte-identical.
+                computed=(render_computed(state.outputs.get("compute_plan"))
+                          if node.args.get("computed") else ""),
             )
 
         verdict, latest = await write_answer()
@@ -1224,6 +1230,16 @@ class PhaseRunner:
         if node.kind is NodeKind.CHECK:
             return {"skipped": True, "passed": False, "detail": reason,
                     "reason": reason}
+        # The compute nodes' own shapes, so a loop that reads one reads every
+        # field. Run 1 on kaylab (2026-12-07): the check model returned no text,
+        # the bare skip had no outcome, and solve_loop's until condition
+        # raised, ending a run blocked that should have gone on.
+        if node.prompt == "compute_check":
+            from autornd.models.verdicts import ComputeCheckVerdict
+            return ComputeCheckVerdict(skipped=True, reason=reason).model_dump()
+        if node.prompt == "compute_plan":
+            from autornd.models.verdicts import ComputePlanVerdict
+            return ComputePlanVerdict(skipped=True, reason=reason).model_dump()
         return {"skipped": True, "reason": reason}
 
     def _switch_items(self, switch: Any, state: ExecutionState
@@ -1298,6 +1314,33 @@ class PhaseRunner:
         route = (asked.get("route") or {}).get(str(gate)) if isinstance(
             asked, dict) else None
         return route == YES
+
+    async def _phase_compute_plan(self, node: Node, state: ExecutionState):
+        """Compute first (owner's ruling, 2026-12-07): the answering model writes
+        programs for the asks that need computing, the harness runs them with no
+        network (engine/compute_first.py), and the answer reads their output.
+        Skipped, with the reason recorded, unless the owner turned computation on,
+        triage named mathematics, and a sandbox can be made here; the answer is
+        then written exactly as before."""
+        from autornd.engine.compute_check import isolation_available
+        from autornd.engine.compute_first import run_compute_plan
+        from autornd.models.verdicts import ComputePlanVerdict, domain_key
+
+        def skip(reason: str):
+            return ComputePlanVerdict(skipped=True, reason=reason), []
+
+        if not settings.compute_check_enabled:
+            return skip("computation is off (COMPUTE_CHECK_ENABLED)")
+        if "mathematics" not in {domain_key(d) for d in self._triage(state).domains or []}:
+            return skip("triage named no mathematics domain")
+        if not isolation_available():
+            return skip("no sandbox with no network and none of the server's files "
+                        "can be made here")
+        lead, _ = phases.select_lead(self._resolve_who(node, state), None)
+        verdict, responses = await run_compute_plan(
+            self.client, lead, state.request, phases.render_asks(self._anchored_asks(state)),
+            max_tokens=self._max_tokens(node))
+        return ComputePlanVerdict.model_validate(verdict), responses
 
     async def _phase_compute_check(self, node: Node, state: ExecutionState):
         """The compute check (owner's ruling, 2026-12-03): a model on the check

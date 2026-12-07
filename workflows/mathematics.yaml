@@ -78,6 +78,25 @@ nodes:
       ask: [needs_calculation]
     depends_on: [context]
 
+  # ── compute first ────────────────────────────────────────────────
+  # Owner's ruling of 2026-12-07 (compute first): the answering model is told
+  # computation is available, writes programs for the asks that need computing
+  # (an exact count, a search, a classification, a certificate), and the harness
+  # runs them with no network (engine/compute_first.py); the answer is then
+  # written from their real output. Run 1 on kaylab (the R1 pack) is why: the
+  # premium model marked every computed ask unknown because it cannot run code,
+  # while the tools sat unused. Advisory: skipped (computation off, no sandbox,
+  # no mathematics domain) or failed, the answer is written exactly as before.
+  - id: compute_plan
+    kind: ai
+    tier: engineering
+    specialist: applied_mathematician
+    prompt: compute_plan
+    schema: ComputePlanVerdict
+    advisory: true
+    max_tokens: plan_max_tokens
+    depends_on: [context, request_switches]
+
   # ── answer ───────────────────────────────────────────────────────
   # The one answer, on the engineering tier, from the request and
   # the asks with no plan. The implement prompt omits its 'Plan:'
@@ -96,8 +115,11 @@ nodes:
     prompt: implement
     schema: ImplementVerdict
     max_tokens: plan_max_tokens    # the deliverable is plan-sized; 16k truncated it twice (073, 075)
-    depends_on: [context, request_switches]
+    depends_on: [context, request_switches, compute_plan]
     args:
+      # Owner's ruling of 2026-12-07 (compute first): the answer reads the
+      # programs compute_plan ran, their exit status and their output.
+      computed: true
       results: true
       # Owner's ruling of 2026-11-21: a cut-off answer is written again, three
       # more times at most, "to have slack for the routers".
@@ -124,7 +146,7 @@ nodes:
     body: [implement, compute_check]
     until: compute_check.outcome != "failed"
     max_iterations: 2
-    depends_on: [context, request_switches]
+    depends_on: [context, request_switches, compute_plan]
 
   # Ruling D51 (5): the implementer's honest-refusal channel. An
   # entry that names an ask ends the run blocked — this workflow
