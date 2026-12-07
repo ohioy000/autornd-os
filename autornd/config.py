@@ -164,6 +164,13 @@ class Settings(BaseSettings):
     # finite structure at the sizes a question names, not a search.
     compute_check_seconds: int = 120
     compute_check_memory_mb: int = 2048
+    # Folders of mathematics software the check's program may use, comma
+    # separated, highest priority first (owner, 2026-12-07): a conda env such as
+    # kaymath (GAP with FinInG, nauty, bliss, SAT solvers, pysat), a SageMath env,
+    # an elan home for Lean. Each is bound read-only into the shut-in root at its
+    # own path and its bin put on the program's PATH; the program sees nothing
+    # else outside /usr. Empty: the program has the system's /usr only, as before.
+    compute_check_tool_dirs: str = ""
     # The decision tier: a decision model, which returns typed answers with
     # probabilities and no text, asked a few narrow questions about a
     # finished answer and recorded as notes. Nothing routes on them (owner,

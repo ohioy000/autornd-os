@@ -2,7 +2,7 @@
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-3010%20passing-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-3018%20passing-brightgreen.svg)](#testing)
 
 **A harness that lets low-cost models answer precise expert questions, shows what each answer rested on, and says honestly what it checked.**
 
@@ -283,7 +283,7 @@ The workflows that ship, one file each in `workflows/` (`tests/test_docs.py` che
 
 **Choosing one.** `AUTORND_WORKFLOW` sets the server's default. Unset, it is `answer-and-recompute`. A request may name one of the five offered workflows in its `workflow` field, and `GET /api/workflows/offered` lists them. A request that names none runs the default until triage names its domain; if the profile's entry for one of triage's domains names a workflow (`workflow:` beside `lead:`), the run goes on in the one the earliest such domain names, keeping triage's verdict, and the run's record carries a second `workflow` entry naming the domain. In `profiles/engineering.yaml`, mathematics names `mathematics`. A workflow the request names itself is run as named. Any other name, or a path, is refused with 422 before anything runs. The probes cannot be named by a request. To make your own, copy a file and change it.
 
-**The mathematics workflow and its tools.** In `mathematics`, the answer and its compute check run as one loop: when a claim the check tested fails, the answer goes back to the premium model as a revision, with the claims and the program's output, at most twice in one run; the premium limit still bounds the spend. Held, untestable, an error or a skipped check ends the loop after one round, so with the check off the workflow runs once, as before. The check needs `COMPUTE_CHECK_ENABLED` and a `MODEL_CHECK` that is not the premium model (the owner's settings). Its program runs shut in, seeing only what is installed under `/usr`, so the mathematics software it computes with is installed system-wide, not into the project's virtual environment. The check model is told which of these it can use, found when the server starts, and with none installed it is told it has the standard library only:
+**The mathematics workflow and its tools.** In `mathematics`, the answer and its compute check run as one loop: when a claim the check tested fails, the answer goes back to the premium model as a revision, with the claims and the program's output, at most twice in one run; the premium limit still bounds the spend. Held, untestable, an error or a skipped check ends the loop after one round, so with the check off the workflow runs once, as before. The check needs `COMPUTE_CHECK_ENABLED` and a `MODEL_CHECK` that is not the premium model (the owner's settings). Its program runs shut in, seeing only what is installed under `/usr` and the folders `COMPUTE_CHECK_TOOL_DIRS` names, comma separated, highest priority first: each is bound read-only at its own path with its `bin` first on the program's `PATH`, so a conda env or an elan home works without activating anything (a folder holding the server's own files, the root or a home is refused). The check model is told which tools it can use, found once per server process, and with none it is told it has the standard library only. Either install system-wide:
 
 ```bash
 sudo apt install gap nauty pari-gp sagemath cryptominisat minisat coinor-cbc glpk-utils \
@@ -291,7 +291,7 @@ sudo apt install gap nauty pari-gp sagemath cryptominisat minisat coinor-cbc glp
 sudo pip3 install --prefix /usr/local python-sat galois   # SAT from Python; finite fields
 ```
 
-GAP handles groups, finite fields and orbits; SageMath finite geometry, designs and codes; nauty canonical forms and automorphisms; the SAT and MILP solvers exhaustive search with a certificate. Restart the server after installing so the check finds them.
+or keep the tools in their own environments and name them, the full GAP first so it wins over a SageMath env's pinned one: `COMPUTE_CHECK_TOOL_DIRS=/home/you/miniforge3/envs/kaymath,/home/you/miniforge3/envs/sage,/home/you/.elan`. GAP handles groups, finite fields and orbits; SageMath finite geometry, designs and codes; nauty canonical forms and automorphisms; the SAT and MILP solvers exhaustive search with a certificate, which drat-trim checks. Restart the server after installing so the check finds them.
 
 **Plan, judges, review and escalation belong to `full-team`, `lean` and `verify-first`,** not to the default. So do the specialists' review teams and the settings `MAX_ITERATIONS`, `VALIDATE_MAX_TOKENS`, `JUDGE_MAX_TOKENS` and the escalation settings. How those workflows work is described in [`docs/readme-archive.md`](docs/readme-archive.md) and in the workflow files' own comments.
 
