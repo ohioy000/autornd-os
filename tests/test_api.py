@@ -1106,3 +1106,57 @@ class TestTheDoublecheckAnswersWhatItCannotDoWithAFourHundred:
         row = (await db_session.execute(select(Workflow).where(Workflow.id == wid))).scalar_one()
         await db_session.refresh(row)
         assert row.total_cost == pytest.approx(0.12)
+
+
+@pytest.mark.asyncio
+class TestCancelOneRun:
+    """POST /workflows/{id}/cancel stops one background run (owner's approval
+    of 2026-12-06). Stopping a run used to mean restarting the server, which
+    ended every run in flight. The cancelled row ends blocked, says it was
+    stopped on request, and keeps the phases it had recorded."""
+
+    async def test_a_held_run_is_stopped_and_its_row_says_why(
+        self, api_client, tmp_path, monkeypatch
+    ):
+        from sqlalchemy import select
+        from autornd.api import routes
+        from tests.test_watchdog import REQUEST
+
+        hold = asyncio.Event()
+        clients, observer_factory = await _wire_file_backed_run(
+            tmp_path, monkeypatch, hold=hold)
+        posted = asyncio.create_task(
+            api_client.post("/api/workflows", json={"request": REQUEST}))
+        try:
+            run_id = None
+            for _ in range(1000):
+                async with observer_factory() as session:
+                    phases = (await session.execute(select(PhaseResult))).scalars().all()
+                    rows = (await session.execute(select(Workflow))).scalars().all()
+                if phases and rows and rows[0].id in routes._running:
+                    run_id = rows[0].id
+                    break
+                await asyncio.sleep(0.01)
+            assert run_id is not None, "the run never started"
+
+            resp = await api_client.post(f"/api/workflows/{run_id}/cancel")
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["data"] == {"id": run_id, "cancelled": True}
+        finally:
+            hold.set()
+        await posted
+
+        final = (await api_client.get(f"/api/workflows/{run_id}")).json()["data"]
+        assert final["status"] == "blocked"
+        assert "stopped on request" in final["error"]
+        assert final["phases"], "the recorded phases were lost"
+        assert run_id not in routes._running
+        assert routes._run_gate.count() == 0, "the cancelled run kept its slot"
+
+    async def test_a_run_that_is_not_running_is_refused(self, api_client, db_session):
+        w = Workflow(request="done", status=WorkflowStatus.COMPLETED)
+        db_session.add(w)
+        await db_session.commit()
+        resp = await api_client.post(f"/api/workflows/{w.id}/cancel")
+        assert resp.status_code == 409
+        assert "not running" in resp.json()["detail"]
