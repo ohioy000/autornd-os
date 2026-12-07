@@ -111,6 +111,21 @@ nodes:
       strict_asks: true
       ask_retries: 1
 
+  # Owner's ruling of 2026-12-06 (check rounds): the answer and its compute
+  # check run as one loop. When a claim the check tested fails (exit 1), the
+  # answer goes back to the premium model once more, as a revision, with the
+  # claims and the program's output; at most two rounds in one run, and the
+  # premium limit still bounds the spend. Held, untestable, an error or a
+  # skipped check (off, or no check model) ends the loop after one round, so
+  # with the check off this workflow runs exactly as before. A claim that
+  # still fails after the second round stays a caution on the delivery.
+  - id: solve_loop
+    kind: ai
+    body: [implement, compute_check]
+    until: compute_check.outcome != "failed"
+    max_iterations: 2
+    depends_on: [context, request_switches]
+
   # Ruling D51 (5): the implementer's honest-refusal channel. An
   # entry that names an ask ends the run blocked — this workflow
   # has no escalation sub-graph to route to, and an unmet ask is a
@@ -127,7 +142,7 @@ nodes:
       # no ask number is an open ask, not a note, and the run completes only
       # with an ask answered by number. Run 56 completed with none answered.
       strict: true
-    depends_on: [implement]
+    depends_on: [solve_loop]
 
   # Owner's ruling of 2026-12-05 (three outcomes): a run that answers no ask but
   # proves a lemma or reduction ends partial, before the blocked gate can end it
@@ -159,7 +174,7 @@ nodes:
     check: answer_ends_whole
     args:
       text: implement.summary
-    depends_on: [implement]
+    depends_on: [solve_loop]
 
   - id: answer_end_gate
     kind: gate
@@ -183,7 +198,7 @@ nodes:
       # is the whole request, and word presence cannot judge a
       # whole request — coverage is passed and unchecked, a note.
       fallback: asks_anchored.fallback
-    depends_on: [implement]
+    depends_on: [solve_loop]
 
   # Ruling D51 (4): the reference is the request's stated figures,
   # never a plan — there is no plan here at all.
@@ -193,7 +208,7 @@ nodes:
     args:
       reference: request
       implementation: implement.summary
-    depends_on: [implement]
+    depends_on: [solve_loop]
 
   # Owner's ruling of 2026-12-05: no recompute in the mathematics
   # workflow. Three blind samples cannot re-prove a theorem: on run 51
@@ -217,13 +232,17 @@ nodes:
   # tier writes a program from the question and the answer that tests its
   # claims, and it runs with no network. Off unless COMPUTE_CHECK_ENABLED and
   # MODEL_CHECK are set; a failed claim is a caution on the delivery, never a block.
+  # Owner's ruling of 2026-12-06 (check rounds): in this workflow the compute
+  # check runs inside solve_loop, right after the answer, and a failed claim
+  # sends the answer back to the premium model with the program's output.
   - id: compute_check
     kind: ai
     tier: check
     prompt: compute_check
     schema: ComputeCheckVerdict
     advisory: true
-    depends_on: [answer_end_gate]
+    args:
+      feedback: true
   - id: answer_switches
     kind: ai
     tier: decision

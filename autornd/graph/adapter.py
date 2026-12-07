@@ -1305,9 +1305,10 @@ class PhaseRunner:
         question and the full answer, and it runs with no network
         (engine/compute_check.py). Skipped, with the reason recorded, unless the
         owner turned it on, a check model is set, and triage named mathematics.
-        A failed claim is a caution on the delivery; nothing routes on it.
+        A failed claim is a caution on the delivery. In a node with feedback:
+        true it is also the next round's red cause (check rounds, 2026-12-06).
         """
-        from autornd.engine.compute_check import run_compute_check
+        from autornd.engine.compute_check import render_check_failure, run_compute_check
         from autornd.models.verdicts import ComputeCheckVerdict, domain_key
 
         def skip(reason: str):
@@ -1324,7 +1325,17 @@ class PhaseRunner:
         if not answer.strip():
             return skip("the answer has no text to test")
         verdict, responses = await run_compute_check(self.client, state.request, answer)
-        return ComputeCheckVerdict.model_validate(verdict).model_dump(), responses
+        checked = ComputeCheckVerdict.model_validate(verdict)
+        # Owner's ruling of 2026-12-06 (check rounds): a node with feedback: true
+        # sits in a loop with the answer, and a failed claim is the next round's
+        # red cause, so the revision reads what failed. Only exit 1 counts; the
+        # outcome is the program's exit status, never its words (hard rule 2).
+        if (getattr(node, "args", None) or {}).get("feedback") and checked.outcome == "failed":
+            self._log_failure({
+                "iteration": state.iteration,
+                "red_cause": render_check_failure(checked),
+            })
+        return checked.model_dump(), responses
 
     async def _phase_recompute(self, node: Node, state: ExecutionState):
         """The recompute node (Ruling D53): blind recomputation.
