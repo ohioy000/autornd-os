@@ -125,6 +125,10 @@ class TestTheMathematicsWorkflow:
                 assert b.specialist == "lead"
                 assert a.args == {**b.args, "strict_asks": True, "ask_retries": 1}
                 continue
+            if a.id == "asks":
+                # Owner's ruling of 2026-12-06: menu options are values.
+                assert a.args == {**b.args, "menu_kinds": True}
+                continue
             if a.id == "blocked_check":
                 # Owner's ruling of 2026-12-06: strict ask numbers.
                 assert a.args == {**b.args, "strict": True}

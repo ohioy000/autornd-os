@@ -310,10 +310,28 @@ Request:
     return verdict, response
 
 
+# Owner's ruling of 2026-12-06: the asks step is tuned per workflow. In the
+# mathematics requests the general prompt guessed at menus: the same kind of
+# option was filed as a step in P9 (run 60) and as a value in P5 (run 57), and
+# a ground rule ("state what code outputs", run 87 ask 11) as a step, which
+# the outcome check then had to work around (#377). Begins and ends with a
+# blank line so the prompt without it is byte-identical.
+MENU_KINDS_INSTRUCTION = (
+    "\nWhen the request offers a choice of options (\"any one of\", \"one of the "
+    "following\"), quote the line that offers the choice as a constraint and each "
+    "option as a value, whatever it asks for: a proof, a bound, a construction, a "
+    "counterexample, a plan or a computation. A question the answer must decide, "
+    "such as \"is this true\", \"does this hold\" or \"decide whether\", is a "
+    "verdict, inside a menu or not. A rule about how to write or present "
+    "the answer, such as labelling each step, citing sources, or stating what code "
+    "outputs, is a format.\n")
+
+
 async def run_asks(
     client: OpenRouterClient,
     request: str,
     max_tokens: int | None = None,
+    menu_kinds: bool = False,
 ) -> tuple[AsksVerdict, ModelResponse]:
     """The asks node (Ruling D51 (1), text (R-a)).
 
@@ -323,10 +341,16 @@ async def run_asks(
     the request, and the anchored asks are the run's only success
     criteria. Quoting is what a cheap model is good at; anchoring is
     what a substring check cannot get wrong.
+
+    `menu_kinds` (owner's ruling of 2026-12-06, per-workflow tuning) adds one
+    paragraph on how to file a menu of options and the ground rules, for a
+    workflow whose requests are shaped that way; without it the prompt is
+    byte-identical to before.
     """
     from autornd.profiles import framing, get_profile
     f = framing()
     profile = get_profile()
+    menu = MENU_KINDS_INSTRUCTION if menu_kinds else ""
     prompt = f"""\
 List what this request asks the answer to give or to satisfy.
 
@@ -338,7 +362,7 @@ Each ask is a verbatim quote of the request: copy its words exactly, without par
 - format: a form the request asks the answer to take, such as a sign convention, a unit or a list
 
 Quote only what the request says. Do not add checks, deliverables, methods or presentation the request does not ask for. Do not list the data the request supplies — given values, readings, dimensions — unless the request asks the answer to state them or to use them in a stated way.
-
+{menu}
 Return JSON: {{"asks": [{{"quote": "...", "kind": "value"}}]}}
 
 Request:
