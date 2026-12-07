@@ -451,6 +451,10 @@ class ComputedProgram(BaseModel):
 
     asks: list[int] = Field(default_factory=list)
     purpose: str = ""
+    # The premium model's specification and the compute tier's attempts, when
+    # the compute tier wrote the program (compute agent, 2026-12-07).
+    spec: str = ""
+    attempts: int = 1
     script: str = ""
     finished: bool = False
     exit_code: int | None = None

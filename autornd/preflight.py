@@ -55,7 +55,8 @@ REQUIRED_TIERS = ("triage", "engineering", "architecture",
 # harness (research.py runs it on every long page whenever MODEL_READER is
 # set): a 'reader:' pin was refused the same way, and its model's endpoint
 # was never looked at.
-OPTIONAL_TIERS = ("ranker", "premium", "judge", "recompute", "decision", "reader", "check")
+OPTIONAL_TIERS = ("ranker", "premium", "judge", "recompute", "decision", "reader", "check",
+                  "compute")
 
 # The parameters the harness sends, by call path. OpenRouter strips a pinned
 # endpoint that does not accept a parameter in the request: "Filter by
@@ -80,7 +81,7 @@ NON_PARAMETER_KEYS = frozenset({"model", "messages", "usage", "provider"})
 # that does not serve the premium model, and this check had called the pin unused.
 CALL_FUNCTIONS = ("triage", "engineering", "architecture", "escalation",
                   "research", "search", "judge", "independent", "ranker",
-                  "recompute", "decision", "reader", "premium", "check")
+                  "recompute", "decision", "reader", "premium", "check", "compute")
 
 
 # A7 (ARCH-20260930-100): temperature is sent on every chat but not required
@@ -167,7 +168,7 @@ def _general_pins() -> list[str]:
 # fail on.
 PIN_FUNCTIONS = ("triage", "engineering", "architecture", "escalation",
                  "research", "search", "judge", "independent", "ranker",
-                 "recompute", "decision", "reader", "premium", "check")
+                 "recompute", "decision", "reader", "premium", "check", "compute")
 
 
 def _function_of(label: str) -> str:
@@ -236,6 +237,11 @@ def _pin_target(name: str, models: dict[str, str]) -> tuple[str | None, str]:
         if models.get("check"):
             return models["check"], ""
         return None, "MODEL_CHECK is unset, so no check call is made"
+    if name == "compute":
+        # No fallback, as OpenRouterClient.compute_model has none.
+        if models.get("compute"):
+            return models["compute"], ""
+        return None, "MODEL_COMPUTE is unset, so the premium model writes the programs"
     if name == "premium":
         # A role on the premium tier calls it (owner's ruling, 2026-12-03): the
         # premium model, else the architecture model, as get_model resolves it.
@@ -439,6 +445,8 @@ def _call_targets() -> dict[str, tuple[str, list[str]]]:
             model = client.recompute_model() or ""
         elif function == "check":
             model = client.check_model() or ""
+        elif function == "compute":
+            model = client.compute_model() or ""
         elif function == "decision":
             model = client.decision_model() or ""
         else:

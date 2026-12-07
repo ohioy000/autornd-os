@@ -1340,7 +1340,10 @@ class PhaseRunner:
         lead, _ = phases.select_lead(self._resolve_who(node, state), None)
         verdict, responses = await run_compute_plan(
             self.client, lead, state.request, phases.render_asks(self._anchored_asks(state)),
-            max_tokens=self._max_tokens(node))
+            max_tokens=self._max_tokens(node),
+            # Owner's ruling of 2026-12-07 (compute agent): with the compute tier
+            # set, the premium model specifies and the compute tier writes and fixes.
+            agent=self.client.compute_model() is not None)
         return ComputePlanVerdict.model_validate(verdict), responses
 
     async def _phase_compute_check(self, node: Node, state: ExecutionState):
