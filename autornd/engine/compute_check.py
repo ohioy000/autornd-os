@@ -90,10 +90,15 @@ MATH_PROGRAMS: tuple[tuple[str, str], ...] = (
     ("sage", "SageMath (sage)"),
     ("gp", "PARI/GP (gp)"),
     ("geng", "nauty (geng, shortg, labelg)"),
+    ("bliss", "bliss (graph automorphisms and canonical forms)"),
+    ("cadical", "the SAT solver cadical"),
+    ("kissat", "the SAT solver kissat"),
     ("cryptominisat5", "the SAT solver cryptominisat5"),
+    ("drat-trim", "drat-trim (checks a SAT solver's UNSAT proof)"),
     ("minisat", "the SAT solver minisat"),
     ("cbc", "the MILP solver cbc"),
     ("glpsol", "the LP/MILP solver glpsol"),
+    ("lean", "Lean 4 (lean, lake)"),
 )
 MATH_MODULES: tuple[tuple[str, str], ...] = (
     ("numpy", "numpy"),
@@ -167,7 +172,7 @@ _isolation: bool | None = None
 # so cannot remount a read-only bind writable (audit of 2026-12-06, F2).
 _SHUT_IN = r"""
 set -eu
-R="$1"; W="$2"; P="$PATH"
+R="$1"; W="$2"; P="$PATH"; shift 2
 PATH="/usr/local/sbin:/usr/sbin:/sbin:$PATH"
 mount -t tmpfs -o size=8m,mode=755 tmpfs "$R"
 for d in usr bin sbin lib lib32 lib64 libx32; do
@@ -194,6 +199,9 @@ for n in null zero random urandom; do
   touch "$R/dev/$n"; mount --bind "/dev/$n" "$R/dev/$n"
 done
 mount --bind "$W" "$R/work"
+for t in "$@"; do
+  mkdir -p "$R$t"; mount --rbind "$t" "$R$t"; mount -o remount,bind,ro "$R$t"
+done
 cd "$R"
 mkdir .old
 pivot_root . .old
@@ -205,16 +213,52 @@ exec unshare -U /bin/bash -c 'cd /work && exec /bin/bash /work/check.sh'
 """
 
 
+def tool_dirs() -> list[str]:
+    """The owner's tool folders (COMPUTE_CHECK_TOOL_DIRS) that may be bound in.
+
+    Only an absolute folder that exists, and none that holds the server's own
+    working folder (its .env, the database) or is the root or a home: binding
+    one of those would hand the program what the shut-in root exists to hide.
+    A folder refused is logged and left out; the rest are kept in order."""
+    kept: list[str] = []
+    here = Path.cwd().resolve()
+    homes = {Path.home().resolve(), Path("/home").resolve(), Path("/").resolve()}
+    for raw in (settings.compute_check_tool_dirs or "").split(","):
+        raw = raw.strip()
+        if not raw:
+            continue
+        folder = Path(raw)
+        if not folder.is_absolute() or not folder.is_dir():
+            logger.warning("Compute check: tool folder %r is not an absolute folder; left out", raw)
+            continue
+        folder = folder.resolve()
+        if folder in homes or folder == here or folder in here.parents:
+            logger.warning("Compute check: tool folder %s would expose the server's files; "
+                           "left out", folder)
+            continue
+        if str(folder) not in kept:
+            kept.append(str(folder))
+    return kept
+
+
 def _environment() -> dict[str, str]:
-    """All the environment a program gets: nothing of the server's."""
-    return {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/work", "TMPDIR": "/work",
-            "LANG": "C.UTF-8"}
+    """All the environment a program gets: nothing of the server's. The tool
+    folders' bins come first on PATH, in the order the owner listed them."""
+    dirs = tool_dirs()
+    bins = [f"{d}/bin" for d in dirs]
+    env = {"PATH": ":".join(bins + ["/usr/local/bin", "/usr/bin", "/bin"]),
+           "HOME": "/work", "TMPDIR": "/work", "LANG": "C.UTF-8"}
+    for d in dirs:
+        if Path(d).name == ".elan":
+            env["ELAN_HOME"] = d       # HOME is /work, so elan is told where it lives
+    return env
 
 
 def _shut_in_command(root: str, work: str) -> list[str]:
-    """The command that runs /work/check.sh shut in: no network, none of the host's files."""
+    """The command that runs /work/check.sh shut in: no network, none of the host's
+    files but the owner's tool folders, read-only."""
     return ["unshare", "-rnmpf", "--propagation", "private",
-            "bash", "-c", _SHUT_IN, "shut-in", root, work]
+            "bash", "-c", _SHUT_IN, "shut-in", root, work, *tool_dirs()]
 
 
 def isolation_available() -> bool:
