@@ -141,7 +141,8 @@ class TestTheMathematicsWorkflow:
                 assert a.depends_on == ["solve_loop"], a.id
                 b = dataclasses.replace(b, depends_on=["solve_loop"])
             if a.id == "compute_check":
-                assert a.args == {**b.args, "feedback": True}
+                # Check review (owner, 2026-12-07): it reads, writes no program.
+                assert a.args == {**b.args, "feedback": True, "review": True}
                 assert a.depends_on == []
                 continue
             if a.id == "implement":

@@ -402,3 +402,91 @@ def render_check_failure(verdict) -> str:
         "Re-examine each claim the output shows failing. Correct the answer where it is "
         "wrong. Where you find the check itself is wrong, say so and show why; do not "
         "repeat a failed claim without that reason.")
+
+
+# Owner's ruling of 2026-12-07 (check review): where the answer was computed
+# first, the check model no longer writes its own program. Run 1 on kaylab
+# showed it spending its whole budget re-deriving a long answer, and the
+# programs that matter now run before the answer. It reads the completion
+# critically instead: the request, the programs' real output, and the answer.
+REVIEW_PROMPT = """\
+You review a mathematical answer critically before it is delivered. Below are a request, the \
+programs the harness ran before the answer was written with their real output, and the answer.
+
+Check four things:
+1. Every result the answer states agrees with what a program printed, or with a proof the answer \
+gives. A result no finished program printed and no proof supports is a problem.
+2. Every ask the answer lists as answered is backed by a finished program's output or a complete \
+proof.
+3. The answer reads the request's definitions as the request states them: the objects, the \
+conditions, what is counted and up to what.
+4. Each proof has no gap: no unjustified step, no case left out, no claim assumed that it proves.
+
+List only problems that make a stated result, an answered ask or a proof wrong or unsupported. \
+Do not list style, wording or missing extras. Set flawed to true only when you list at least one \
+such problem.
+
+Reply with JSON only:
+{{"flawed": <true or false>, "problems": [{{"where": "<the ask, result or proof>", \
+"problem": "<what is wrong and why>"}}]}}
+
+REQUEST:
+{question}
+
+PROGRAMS RUN BEFORE THE ANSWER:
+{programs}
+
+ANSWER:
+{answer}"""
+
+
+class ReviewProblem(BaseModel):
+    """One problem the review names."""
+
+    where: str = ""
+    problem: str
+
+
+class CheckReview(BaseModel):
+    """What the review returns. `flawed` is a typed field, never read from prose."""
+
+    flawed: bool
+    problems: list[ReviewProblem] = Field(default_factory=list)
+
+
+async def run_compute_review(client, question: str, answer: str,
+                             programs: str) -> tuple[dict, list]:
+    """Ask the check model to review the answer and return the verdict and the response."""
+    data, response = await client.chat_json(
+        function="check",
+        system_prompt="You review mathematical answers critically. Reply with JSON only.",
+        user_message=REVIEW_PROMPT.format(question=question, answer=answer,
+                                          programs=programs or "(none ran)"),
+        schema=CheckReview,
+        temperature=0.0,
+        max_tokens=settings.plan_max_tokens,
+    )
+    review = CheckReview.model_validate(data)
+    # Failed only when it is flawed and names what: a flaw with nothing named
+    # gives a revision nothing to correct.
+    failed = review.flawed and bool(review.problems)
+    logger.info("Compute review: %s (%d problems)", "failed" if failed else "held",
+                len(review.problems))
+    named = [f"{p.where}: {p.problem}" if p.where else p.problem for p in review.problems]
+    return {
+        "skipped": False, "reason": "", "mode": "review",
+        "outcome": "failed" if failed else "held", "exit_code": None,
+        "claims": named, "script": "", "output": "\n".join(f"- {n}" for n in named),
+    }, [response]
+
+
+def render_review_failure(verdict) -> str:
+    """The red cause a failed review hands the next round (check rounds, 2026-12-06).
+    The reviewer can be wrong too, so the answer may stand by a point with its reason."""
+    problems = "\n".join(f"- {c}" for c in (verdict.claims or [])) or "- (none listed)"
+    return (
+        "The critical review failed: a second model read your answer against the request "
+        "and the programs' output and found these problems:\n"
+        f"{problems}\n"
+        "Correct the answer where a problem is real. Where the reviewer is wrong, say so "
+        "and show why; do not repeat a point it disputes without that reason.")

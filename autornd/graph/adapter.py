@@ -12,6 +12,7 @@ Verdicts are stored as objects rather than dicts, so a condition like
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 from typing import Any, Callable
 
@@ -1351,7 +1352,8 @@ class PhaseRunner:
         A failed claim is a caution on the delivery. In a node with feedback:
         true it is also the next round's red cause (check rounds, 2026-12-06).
         """
-        from autornd.engine.compute_check import render_check_failure, run_compute_check
+        from autornd.engine.compute_check import (render_check_failure, render_review_failure,
+                                                  run_compute_check, run_compute_review)
         from autornd.models.verdicts import ComputeCheckVerdict, domain_key
 
         def skip(reason: str):
@@ -1367,7 +1369,21 @@ class PhaseRunner:
         answer = getattr(implement, "summary", "") or ""
         if not answer.strip():
             return skip("the answer has no text to test")
-        verdict, responses = await run_compute_check(self.client, state.request, answer)
+        review = bool((getattr(node, "args", None) or {}).get("review"))
+        if review:
+            # Owner's ruling of 2026-12-07 (check review): the check model reads
+            # the completion critically, with the programs' real output, and
+            # writes no program. The answer's typed claims go with its text.
+            from autornd.engine.compute_first import render_programs_for_review
+            claims = {k: getattr(implement, k, None) for k in ("answered", "proved", "results")}
+            text = answer + "\n\nTHE ANSWER'S TYPED CLAIMS:\n" + json.dumps(
+                claims, default=lambda o: o.model_dump() if hasattr(o, "model_dump") else str(o),
+                ensure_ascii=False)
+            verdict, responses = await run_compute_review(
+                self.client, state.request, text,
+                render_programs_for_review(state.outputs.get("compute_plan")))
+        else:
+            verdict, responses = await run_compute_check(self.client, state.request, answer)
         checked = ComputeCheckVerdict.model_validate(verdict)
         # Owner's ruling of 2026-12-06 (check rounds): a node with feedback: true
         # sits in a loop with the answer, and a failed claim is the next round's
@@ -1376,7 +1392,8 @@ class PhaseRunner:
         if (getattr(node, "args", None) or {}).get("feedback") and checked.outcome == "failed":
             self._log_failure({
                 "iteration": state.iteration,
-                "red_cause": render_check_failure(checked),
+                "red_cause": (render_review_failure(checked) if review
+                              else render_check_failure(checked)),
             })
         return checked.model_dump(), responses
 

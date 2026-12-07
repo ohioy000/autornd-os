@@ -435,6 +435,9 @@ class ComputeCheckVerdict(BaseModel):
 
     skipped: bool
     reason: str = ""
+    # Owner's ruling of 2026-12-07 (check review): "program" tests the claims by
+    # a program it writes; "review" reads the answer critically, writing none.
+    mode: Literal["program", "review"] = "program"
     outcome: Literal["", "held", "failed", "untestable", "error"] = ""
     exit_code: int | None = None
     claims: list[str] = Field(default_factory=list)

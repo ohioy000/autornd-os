@@ -265,6 +265,13 @@ nodes:
     advisory: true
     args:
       feedback: true
+      # Owner's ruling of 2026-12-07 (check review): here the programs run
+      # before the answer (compute_plan), so the check model writes none; it
+      # reads the completion critically against the request and the programs'
+      # real output, and a problem it names sends the answer back as above.
+      # Run 1 on kaylab: re-deriving R1's long answer by its own program, it
+      # spent its whole budget and returned no text.
+      review: true
   - id: answer_switches
     kind: ai
     tier: decision
