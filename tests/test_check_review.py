@@ -140,3 +140,24 @@ class TestTheWorkflowReviews:
         await self._run(db_session, monkeypatch, workflow_file=str(DEFAULT))
         assert self.reviewed == []
         assert len(self.programmed) == 1
+
+
+@pytest.mark.asyncio
+class TestTheTopEffort:
+    """The owner, 2026-12-07: both the premium answer and the check model reason
+    at their top effort, which the provider catalogue lists as "max" for both."""
+
+    async def test_the_review_asks_for_max(self):
+        client = Client({"flawed": False})
+        await run_compute_review(client, "q", "a", "")
+        assert client.seen["reasoning"] == {"effort": "max"}
+
+    async def test_the_program_check_asks_for_max(self, monkeypatch):
+        client = Client({"claims": [], "script": "exit 2"})
+
+        async def ran(script, seconds=None, memory_mb=None):
+            return Ran("untestable", 2, "")
+
+        monkeypatch.setattr(compute_check, "run_isolated", ran)
+        await compute_check.run_compute_check(client, "q", "a")
+        assert client.seen["reasoning"] == {"effort": "max"}

@@ -105,7 +105,7 @@ class TestRunningThePrograms:
         assert f"{settings.compute_check_seconds} seconds" in lead.prompt
         assert "1. Give the bound" in lead.prompt and REQUEST in lead.prompt
         assert lead.kw["schema"] is ProgramPlan
-        assert lead.kw["reasoning"] == {"effort": "xhigh"}
+        assert lead.kw["reasoning"] == {"effort": "max"}
 
     @pytest.mark.skipif(not isolation_available(), reason="no sandbox can be made here")
     async def test_a_real_program_runs_in_the_sandbox(self, monkeypatch):

@@ -107,7 +107,7 @@ class TestThePremiumLeadAsksForTheTopEffort:
 
         await run_implement(client, "Prove it", _plan(), [self._premium_specialist()],
                             iteration=1)
-        assert kw_seen[0]["reasoning"] == {"effort": "xhigh"}
+        assert kw_seen[0]["reasoning"] == {"effort": "max"}
 
     async def test_a_non_premium_lead_asks_for_nothing(self):
         prompts: list[str] = []

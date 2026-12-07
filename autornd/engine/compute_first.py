@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from autornd.config import settings
 from autornd.engine.compute_check import available_tools, run_isolated, tools_sentence
+from autornd.engine.phases import TOP_EFFORT
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +89,7 @@ async def run_compute_plan(client, lead, request: str, asks_text: str,
         client, prompt, schema=ProgramPlan,
         max_tokens=max_tokens or settings.plan_max_tokens,
         # The same effort the answer is written with (phases.run_implement, run 21).
-        reasoning={"effort": "xhigh"} if lead.router_function == "premium" else None,
+        reasoning={"effort": TOP_EFFORT} if lead.router_function == "premium" else None,
     )
     plan = ProgramPlan.model_validate(data)
     programs: list[dict[str, Any]] = []

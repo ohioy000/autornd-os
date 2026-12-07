@@ -142,6 +142,13 @@ def tools_sentence(tools: list[str]) -> str:
             "search: " + "; ".join(tools))
 
 
+def _top_effort() -> str:
+    """The top reasoning effort (engine/phases.py, TOP_EFFORT), imported late:
+    phases imports this module's neighbours, and this module stays light."""
+    from autornd.engine.phases import TOP_EFFORT
+    return TOP_EFFORT
+
+
 class CheckProgram(BaseModel):
     """What the check model returns: the claims it tests and the script that tests them."""
 
@@ -368,6 +375,8 @@ async def run_compute_check(client, question: str, answer: str) -> tuple[dict, l
         # the default 16,384 tokens thinking about a long answer and returned no
         # text. The plan-sized ceiling is billed only when used.
         max_tokens=settings.plan_max_tokens,
+        # The owner, 2026-12-07: the check model reasons at its top effort.
+        reasoning={"effort": _top_effort()},
     )
     program = CheckProgram.model_validate(data)
     ran = await run_isolated(program.script)
@@ -465,6 +474,8 @@ async def run_compute_review(client, question: str, answer: str,
         schema=CheckReview,
         temperature=0.0,
         max_tokens=settings.plan_max_tokens,
+        # The owner, 2026-12-07: the check model reasons at its top effort.
+        reasoning={"effort": _top_effort()},
     )
     review = CheckReview.model_validate(data)
     # Failed only when it is flawed and names what: a flaw with nothing named
