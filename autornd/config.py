@@ -27,7 +27,7 @@ RETIRED_SETTINGS = frozenset({
 # out for itself. Pin premium or architecture instead.
 PINNABLE_TIERS = (
     "triage", "engineering", "architecture", "escalation", "research", "search",
-    "ranker", "premium", "judge", "recompute", "reader", "decision", "check",
+    "ranker", "premium", "judge", "recompute", "reader", "decision", "check", "compute",
 )
 
 
@@ -156,6 +156,11 @@ class Settings(BaseSettings):
     # the answer, and the harness runs it with no network (engine/compute_check.py).
     # Optional: unset, the check node skips and records why.
     model_check: str = ""
+    # The compute tier (owner's ruling, 2026-12-07, compute agent): a small model
+    # writes and fixes the programs the premium model specifies, three fixes at
+    # most, in the check's sandbox (engine/compute_first.py). Optional: unset,
+    # the premium model writes the programs itself, as from 2026-12-07 (#382).
+    model_compute: str = ""
     # The check runs model-written code on this machine, so it is off until the
     # owner turns it on here (G-3), whatever model is set.
     compute_check_enabled: bool = False
@@ -481,7 +486,7 @@ class Settings(BaseSettings):
     @field_validator(
         "model_triage", "model_engineering", "model_architecture",
         "model_escalation", "model_research", "model_ranker", "model_search",
-        "model_judge", "model_reader", "model_check",
+        "model_judge", "model_reader", "model_check", "model_compute",
     )
     @classmethod
     def validate_model_id(cls, v: str) -> str:
@@ -563,6 +568,9 @@ _OPTIONAL_TIERS = {
                     "back the words that bear on the question — off when unset",
     "model_check": "writes a program that tests a mathematics answer's claims, run "
                    "with no network when COMPUTE_CHECK_ENABLED is set — the node skips when unset",
+    "model_compute": "writes and fixes the programs the premium model specifies for a "
+                     "mathematics answer, run with no network when COMPUTE_CHECK_ENABLED is "
+                     "set — unset, the premium model writes them itself",
     "model_decision": "a decision model's narrow notes on a finished answer "
                       "— recorded, never routed on; the node skips when unset",
 }

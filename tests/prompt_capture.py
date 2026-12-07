@@ -86,7 +86,7 @@ CHUNKS = [
     {"tag": "t", "text": "The reconnect path's timer is sized by the request alone."},
 ]
 
-# The model-calling functions: the 18 capture_all reaches and the three compute prompts. The call-site test
+# The model-calling functions: the 18 capture_all reaches and the compute prompts. The call-site test
 # proves no other function in autornd/ calls a model. name_terms is the 18th
 # (owner's ruling of 2026-11-21, option C): the words a document prints for an ask.
 SITE_FUNCTIONS = frozenset({
@@ -104,6 +104,9 @@ SITE_FUNCTIONS = frozenset({
     "run_compute_plan",
     # The check's critical review (owner's ruling, 2026-12-07): the same kind.
     "run_compute_review",
+    # The compute agent (owner's ruling, 2026-12-07): the premium model's
+    # specifications and the compute tier's write-and-fix loop, the same kind.
+    "_run_specified", "_agent_program",
 })
 
 # The specialist each seat is given. ENGINEERING_SEATS are the ones the golden
