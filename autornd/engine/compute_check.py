@@ -66,7 +66,7 @@ every object from the QUESTION's own definitions, written out in code, never fro
 restatement of them: an answer can misread a definition, and a test built from its reading would \
 agree with it. Then compute what the answer claims and compare.
 
-The script runs with bash, python3 and the standard library only, with no network, in an empty \
+The script runs with {tools}, with no network, in an empty \
 folder, for at most {seconds} seconds. Print what you test and what you find. End with exit status \
 0 if every claim you tested held, 1 if any claim failed, 2 if nothing could be tested.
 
@@ -78,6 +78,63 @@ QUESTION:
 
 ANSWER:
 {answer}"""
+
+
+# Owner's ruling of 2026-12-06: deterministic mathematics software does the
+# computing and the check model only translates claims into a program. The
+# programs and Python packages the check is told about are the ones installed
+# where the shut-in program can see them (under /usr, read-only), found once per
+# server process. With none installed the prompt says what it always said.
+MATH_PROGRAMS: tuple[tuple[str, str], ...] = (
+    ("gap", "GAP (groups, finite fields, orbits)"),
+    ("sage", "SageMath (sage)"),
+    ("gp", "PARI/GP (gp)"),
+    ("geng", "nauty (geng, shortg, labelg)"),
+    ("cryptominisat5", "the SAT solver cryptominisat5"),
+    ("minisat", "the SAT solver minisat"),
+    ("cbc", "the MILP solver cbc"),
+    ("glpsol", "the LP/MILP solver glpsol"),
+)
+MATH_MODULES: tuple[tuple[str, str], ...] = (
+    ("numpy", "numpy"),
+    ("sympy", "sympy"),
+    ("networkx", "networkx"),
+    ("pysat", "python-sat (import pysat)"),
+    ("pulp", "pulp"),
+    ("galois", "galois"),
+)
+_tools: list[str] | None = None
+
+
+def available_tools() -> list[str]:
+    """The mathematics tools a check program can use here, found once."""
+    global _tools
+    if _tools is None:
+        path = _environment()["PATH"]
+        found = [label for name, label in MATH_PROGRAMS if shutil.which(name, path=path)]
+        python = shutil.which("python3", path=path)
+        if python:
+            probe = ("import importlib.util as u\n"
+                     + "".join(f"print({m!r}) if u.find_spec({m!r}) else None\n"
+                               for m, _ in MATH_MODULES))
+            try:
+                done = subprocess.run([python, "-I", "-c", probe], capture_output=True,
+                                      text=True, timeout=30, env=_environment())
+                have = set(done.stdout.split())
+            except (OSError, subprocess.SubprocessError):
+                have = set()
+            found += [f"the Python package {label}" for m, label in MATH_MODULES if m in have]
+        _tools = found
+    return list(_tools)
+
+
+def tools_sentence(tools: list[str]) -> str:
+    """What the prompt says the script runs with."""
+    if not tools:
+        return "bash, python3 and the standard library only"
+    return ("bash, python3 and its standard library, and these installed mathematics "
+            "tools, which do the computing exactly and should be preferred to hand-written "
+            "search: " + "; ".join(tools))
 
 
 class CheckProgram(BaseModel):
@@ -259,7 +316,8 @@ async def run_compute_check(client, question: str, answer: str) -> tuple[dict, l
         function="check",
         system_prompt="You write programs that test mathematical claims. Reply with JSON only.",
         user_message=CHECK_PROMPT.format(question=question, answer=answer,
-                                         seconds=settings.compute_check_seconds),
+                                         seconds=settings.compute_check_seconds,
+                                         tools=tools_sentence(available_tools())),
         schema=CheckProgram,
         temperature=0.0,
     )
@@ -271,3 +329,28 @@ async def run_compute_check(client, question: str, answer: str) -> tuple[dict, l
         "outcome": ran.outcome, "exit_code": ran.exit_code,
         "claims": program.claims, "script": program.script, "output": ran.output,
     }, [response]
+
+
+# How much of a failed check's output a revision reads. The record keeps
+# OUTPUT_CHARS; the revision needs the end, where a failing comparison prints.
+FEEDBACK_OUTPUT_CHARS = 3000
+
+
+def render_check_failure(verdict) -> str:
+    """The red cause a failed compute check hands the next round's revision
+    (owner's ruling of 2026-12-06, check rounds). It names what was tested and
+    shows the program's output, and asks for a correction or a reasoned
+    rebuttal: the check model can be wrong too, so the answer may stand by a
+    claim, but only with the reason, never by repeating it unproved."""
+    claims = "\n".join(f"- {c}" for c in (verdict.claims or [])) or "- (none listed)"
+    output = (verdict.output or "").strip()[-FEEDBACK_OUTPUT_CHARS:] or "(no output)"
+    return (
+        "The compute check failed: a second model built the question's objects from "
+        "the question's own definitions, tested these claims of your answer by a "
+        "program, and at least one did not hold.\n"
+        f"Claims tested:\n{claims}\n"
+        f"The program's output (its last {FEEDBACK_OUTPUT_CHARS} characters at most):\n"
+        f"{output}\n"
+        "Re-examine each claim the output shows failing. Correct the answer where it is "
+        "wrong. Where you find the check itself is wrong, say so and show why; do not "
+        "repeat a failed claim without that reason.")

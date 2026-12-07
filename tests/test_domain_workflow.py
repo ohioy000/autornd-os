@@ -19,6 +19,7 @@ double.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -116,10 +117,25 @@ class TestTheMathematicsWorkflow:
         maths, default = load(MATHEMATICS), load(DEFAULT)
         assert maths.offered is True
         dropped = {"recompute", "recompute_vote", "claims_hold", "claims_gate"}
-        assert maths.ids == [i for i in default.ids if i not in dropped]
+        # Owner's ruling of 2026-12-06 (check rounds): one node added, the loop
+        # that runs the answer and its compute check together.
+        assert [i for i in maths.ids if i != "solve_loop"] == [
+            i for i in default.ids if i not in dropped]
         by_id = {n.id: n for n in default.nodes}
         for a in maths.nodes:
+            if a.id == "solve_loop":
+                assert a.body == ["implement", "compute_check"]
+                assert a.max_iterations == 2
+                continue
             b = by_id[a.id]
+            if b.depends_on == ["implement"]:
+                # What read the answer reads it after the loop that owns it.
+                assert a.depends_on == ["solve_loop"], a.id
+                b = dataclasses.replace(b, depends_on=["solve_loop"])
+            if a.id == "compute_check":
+                assert a.args == {**b.args, "feedback": True}
+                assert a.depends_on == []
+                continue
             if a.id == "implement":
                 assert a.specialist == "applied_mathematician"
                 assert b.specialist == "lead"
@@ -230,6 +246,12 @@ ANSWER = {"reasoning": "r", "done": True, "green": True,
           "results": [{"ask": 1, "value": 12, "unit": ""}]}
 
 
+# The implement prompt's first words: a first answer, or a revision of it in a
+# loop (check rounds, 2026-12-06).
+WRITES = ("Produce the answer to the following request",
+          "Revise your previous implementation for the following request")
+
+
 def _double(answers=None):
     """Every phase of answer-and-recompute, answered by the prompt's first
     words; the system prompt of each call is recorded with its function.
@@ -245,9 +267,8 @@ def _double(answers=None):
                     "summary": "A bound."}
         if user.startswith("List what this request asks"):
             return {"asks": [{"quote": "Give the bound", "kind": "value"}]}
-        if user.startswith("Produce the answer to the following request"):
-            made = sum(1 for c in calls if c["user"].startswith(
-                "Produce the answer to the following request"))
+        if user.startswith(WRITES):
+            made = sum(1 for c in calls if c["user"].startswith(WRITES))
             return dict(answers[min(made - 1, len(answers) - 1)])
         return {}
 
