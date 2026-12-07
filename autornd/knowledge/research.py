@@ -776,6 +776,20 @@ Stretch:
 Reply with JSON only: {{"passages": ["...", "..."]}}"""
 
 
+# Owner's ruling of 2026-12-07 (a strict rule for what is new, not the base):
+# on mathematics pages the reader copied LaTeX with bare backslashes, so its
+# JSON did not parse and the passages were lost ("Invalid \escape", four
+# times in run 6 on kaylab alone). A workflow whose context node sets
+# escape_formulas turns this on for its own lookups; the base parser and every
+# other workflow's reader prompt are unchanged. The passage stays exact: only
+# its JSON spelling escapes the backslash, so the page check still finds it.
+READER_ESCAPE_RULE = (
+    "\n\nThe reply must be valid JSON. Copy formulas exactly as printed, and write "
+    "every backslash inside a passage as two backslashes (\\\\), as JSON requires.")
+escape_formulas: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "escape_formulas", default=False)
+
+
 async def _read_chunk(client, question: str, chunk: str) -> list[str]:
     """One call of the reader model: the passages it copied from one stretch.
 
@@ -789,7 +803,8 @@ async def _read_chunk(client, question: str, chunk: str) -> list[str]:
             system_prompt=("You copy passages out of a text, exactly as "
                            "printed. You never summarise or rewrite."),
             user_message=READER_PROMPT.format(
-                limit=READER_PASSAGES, question=question, chunk=chunk),
+                limit=READER_PASSAGES, question=question, chunk=chunk)
+            + (READER_ESCAPE_RULE if escape_formulas.get() else ""),
             temperature=0.0,
             max_tokens=READER_MAX_TOKENS,
             # Measured live 2026-11-20 on the first beta call: the reader

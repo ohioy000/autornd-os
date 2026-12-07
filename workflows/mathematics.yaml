@@ -63,6 +63,11 @@ nodes:
     # file is pinned as the graph arm E ran (D55 (2)), so it has no such arg and is unchanged.
     args:
       none_stated: true
+      # Owner's ruling of 2026-12-07: the page readers escape the backslashes
+      # of the formulas they copy, so their JSON parses. Run 6 lost four
+      # readings to "Invalid \escape" on mathematics pages. Only this
+      # workflow's readers are told; the base parser is unchanged.
+      escape_formulas: true
 
   # ── decision switches, before the answer ─────────────────────────
   # The switch that reads the request alone: does it need a calculation

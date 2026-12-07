@@ -156,6 +156,10 @@ class TestTheMathematicsWorkflow:
                 # Owner's ruling of 2026-12-06: menu options are values.
                 assert a.args == {**b.args, "menu_kinds": True}
                 continue
+            if a.id == "context":
+                # Owner's ruling of 2026-12-07: its readers escape formulas.
+                assert a.args == {**b.args, "escape_formulas": True}
+                continue
             if a.id == "blocked_check":
                 # Owner's ruling of 2026-12-06: strict ask numbers.
                 assert a.args == {**b.args, "strict": True}

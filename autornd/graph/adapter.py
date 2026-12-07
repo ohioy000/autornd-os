@@ -361,14 +361,23 @@ class PhaseRunner:
         # extra call, no proof line, a grounding that reads as it always did. full-team's file is
         # pinned as the graph arm E ran (D55 (2)), so it has no such arg and is unchanged.
         asks = self._anchored_asks(state) if node.args.get("none_stated") else None
-        async with self._switching("grounding", state):
-            self.context = await build_phase_context(
-                state.request, triage.domains, triage.specialists,
-                client=self.client, risk=triage.risk,
-                deferred_gaps=deferred, asked_questions=asked,
-                grounding_lookup=lookup,
-                asks=asks,
-            )
+        # Owner's ruling of 2026-12-07: a context node with escape_formulas: true
+        # tells its page readers to escape the backslashes of the formulas they
+        # copy (knowledge/research.py, READER_ESCAPE_RULE); reset after, so no
+        # other node's lookup is told.
+        from autornd.knowledge.research import escape_formulas
+        escaping = escape_formulas.set(bool(node.args.get("escape_formulas")))
+        try:
+            async with self._switching("grounding", state):
+                self.context = await build_phase_context(
+                    state.request, triage.domains, triage.specialists,
+                    client=self.client, risk=triage.risk,
+                    deferred_gaps=deferred, asked_questions=asked,
+                    grounding_lookup=lookup,
+                    asks=asks,
+                )
+        finally:
+            escape_formulas.reset(escaping)
         self.deferred_gaps = deferred
         self._record_sources("grounding", lookup.get("sources") or [], state)
         # HISTORY IS WHAT WAS ASKED (Ruling D37): the novelty check compares
