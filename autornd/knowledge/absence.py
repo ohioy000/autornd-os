@@ -35,7 +35,6 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 
-from autornd.config import SEAT_EFFORT
 from autornd.routing.openrouter import BudgetExceeded
 
 logger = logging.getLogger(__name__)
@@ -64,7 +63,8 @@ PROVABLE_KINDS = ("value", "verdict", "")
 # The words call's ceiling. 2,000 while its reasoning was off (below). Owner's ruling of 2026-12-08
 # (the serving plan): reasoning at xhigh; the triage tier's model spent all 2,000 thinking at its default,
 # and a budget of 6,000 still returned nothing, so the ceiling is raised with the effort, to the 65,536 the
-# plan gives the asks call on the same model. Billed only when used.
+# plan gives the asks call on the same model. Billed only when used. Run 22 (CAL1, 2026-12-08) then spent
+# all 65,536 thinking at xhigh, and reasoning is off again (below); the ceiling stays, as the asks call's did.
 TERMS_MAX_TOKENS = 65536
 # A page with fewer characters than this is an empty extraction, not a document, and proves nothing: a search
 # of a page with no text finds no word, so "none stated" would be proved on nothing. Measured on the first
@@ -229,8 +229,11 @@ async def name_terms(client, request: str, asks: list[Any] | None) -> dict[int, 
             # failure below is why nobody saw it). With thinking off the same three requests came back in
             # 48 to 76 tokens at about '$0.00002' each, the words being the ones the key of X41 lists.
             # Medium effort and a budget of 6000 both still returned nothing. Owner's ruling of 2026-12-08
-            # (the serving plan): xhigh, with the ceiling raised with it (TERMS_MAX_TOKENS).
-            reasoning={"effort": SEAT_EFFORT},
+            # (the serving plan): xhigh, with the ceiling raised with it (TERMS_MAX_TOKENS). In run 22 (CAL1,
+            # 2026-12-08, kaylab) this call at xhigh spent all 65,536 tokens thinking and returned nothing,
+            # the same failure, so the owner turned thinking off again the same day, as the probe had for
+            # the asks call and the page reader.
+            reasoning={"enabled": False},
         )
         verdict = TermsVerdict(**data)
     except BudgetExceeded:

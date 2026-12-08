@@ -99,9 +99,9 @@ INFORMATIONAL_PARAMETERS = frozenset({"temperature"})
 # The functions whose calls send a reasoning option (owner's ruling of 2026-12-08,
 # the serving plan: xhigh on every seat but the judge, at max, and the premium
 # answer, at high; config.SEAT_EFFORT). An option that turns reasoning off, as the
-# asks call and the reader send, is still the parameter. The recompute samples
-# send none, but the progress judge sends max on the recompute tier whenever
-# MODEL_PROGRESS is unset, so recompute stays listed. With
+# asks call, the absence check and the reader send, is still the parameter. The
+# recompute samples send none, but the progress judge sends max on the recompute
+# tier whenever MODEL_PROGRESS is unset, so recompute stays listed. With
 # OPENROUTER_REQUIRE_PARAMETERS on, an endpoint must list reasoning to serve
 # them. A hand list, guarded:
 # tests/test_preflight_policy.py drives each seat's real call and fails if a

@@ -295,14 +295,16 @@ class TestNamingTheWords:
         for left_out in ("list the steps in order", "answer in a table", "stay under the stated limit"):
             assert left_out not in message
 
-    async def test_the_call_asks_for_xhigh_with_its_ceiling_raised(self):
+    async def test_the_call_turns_thinking_off_and_keeps_its_ceiling(self):
         """The cheapest tier is a reasoning model: at its default it spent all 2000 tokens thinking and
         returned no text on every request probed on 2026-11-23, so no proof was ever made, and thinking was
         turned off. Owner's ruling of 2026-12-08 (the serving plan): xhigh, with the ceiling raised with
-        it. This test pinned thinking off and is corrected for the ruling."""
+        it. In run 22 (CAL1, the same day) the call at xhigh spent all 65,536 tokens thinking and returned
+        nothing, and the owner turned thinking off again. Corrected a second time (rule 7), saying so: it
+        pinned xhigh. Break-proof: put xhigh back, or take reasoning= out, and this fails."""
         client, calls = double({"terms": []})
         await name_terms(client, "r", ASKS)
-        assert calls[0]["reasoning"] == {"effort": "xhigh"}
+        assert calls[0]["reasoning"] == {"enabled": False}
         assert calls[0]["max_tokens"] == 65536
 
     async def test_no_provable_ask_is_no_call_and_no_cost(self):
