@@ -1277,14 +1277,17 @@ Compute the answer yourself. Return JSON with results: one entry per listed ask,
                 user_message=prompt,
                 schema=RecomputeVerdict,
                 max_tokens=max_tokens or settings.recompute_max_tokens,
-                # Thinking off (owner, 2026-12-08, after the serving plan): the
-                # samples recompute the anchored asks, a simple step that should
-                # not think long. Before the plan nothing was sent here, so each
-                # model's default applied; the plan's xhigh on every seat had
-                # made the samples think, and the owner ruled it off. The
-                # progress judge runs on the same tier and model and stays at
-                # max (engine/progress.py, JUDGE_EFFORT).
-                reasoning={"enabled": False},
+                # No reasoning option: the model's own default decides, as before
+                # the serving plan (a median of 417 thinking tokens over 1,053
+                # calls in November, none cut off). The plan's xhigh on every seat
+                # had made the samples think, and the owner ruled thinking off
+                # (2026-12-08: a simple step that should not think long). In the
+                # probe of 2026-12-08, thinking off, two of three samples made a
+                # mistake the draft had named and avoided, and their vote blocked
+                # a right answer; on the owner's choice after it, the samples
+                # leave thinking to the model again. The progress judge, on this
+                # tier when MODEL_PROGRESS is unset, stays at max
+                # (engine/progress.py, JUDGE_EFFORT).
             )
         except BudgetExceeded:
             # A spend stop ends the run as every other call's does (owner's
