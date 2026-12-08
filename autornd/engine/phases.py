@@ -1272,9 +1272,14 @@ Compute the answer yourself. Return JSON with results: one entry per listed ask,
                 user_message=prompt,
                 schema=RecomputeVerdict,
                 max_tokens=max_tokens or settings.recompute_max_tokens,
-                # Owner's ruling of 2026-12-08 (the serving plan): xhigh, sent
-                # explicitly; nothing was sent before.
-                reasoning={"effort": SEAT_EFFORT},
+                # Thinking off (owner, 2026-12-08, after the serving plan): the
+                # samples recompute the anchored asks, a simple step that should
+                # not think long. Before the plan nothing was sent here, so each
+                # model's default applied; the plan's xhigh on every seat had
+                # made the samples think, and the owner ruled it off. The
+                # progress judge runs on the same tier and model and stays at
+                # max (engine/progress.py, JUDGE_EFFORT).
+                reasoning={"enabled": False},
             )
         except BudgetExceeded:
             # A spend stop ends the run as every other call's does (owner's
