@@ -697,6 +697,11 @@ class OpenRouterClient:
         # never silently fall back to the engineering tier.
         **({"recompute": settings.model_recompute}
            if settings.model_recompute else {}),
+        # The progress tier (the owner, 2026-12-08): exhaustive_deep's progress
+        # judge. Dropped when unset, and the judge then calls the recompute tier
+        # as before (progress_function).
+        **({"progress": settings.model_progress}
+           if settings.model_progress else {}),
         # The decision tier: same optional-tier contract, no fallback.
         **({"decision": settings.model_decision}
            if settings.model_decision else {}),
@@ -1395,6 +1400,25 @@ class OpenRouterClient:
         """
         return tier_model("recompute", self.FUNCTION_MODELS.get("recompute"))
 
+    def progress_model(self) -> str | None:
+        """The progress tier's model, or None when it is not configured.
+
+        The owner, 2026-12-08: the progress judge's new model was a fix for the
+        mathematics workflow, not for the whole harness. The judge ran on the
+        recompute tier, so naming the new model there put the general recompute
+        samples on it too, and it is the model that writes the general answers.
+        Unset, the judge runs on the recompute tier as it always has.
+
+        A pin on this tier for the active profile turns it on for that profile.
+        """
+        return tier_model("progress", self.FUNCTION_MODELS.get("progress"))
+
+    def progress_function(self) -> str:
+        """The function the progress judge calls: its own tier when that has a
+        model, else the recompute tier, so with MODEL_PROGRESS unset every call,
+        pin and record is what it was."""
+        return "progress" if self.progress_model() else "recompute"
+
     def decision_model(self) -> str | None:
         """The decision tier's model, or None when it is not configured.
 
@@ -1536,12 +1560,13 @@ class OpenRouterClient:
             {"role": "user", "content": user_message},
         ]
 
-        payload: dict[str, Any] = {
-            "model": model,
-            "messages": messages,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-        }
+        payload: dict[str, Any] = {"model": model, "messages": messages}
+        # Temperature only to a model that takes it (2026-12-08), as reasoning above:
+        # with require_parameters on, a parameter no endpoint of the model lists
+        # leaves its seat with no provider (model_takes_temperature).
+        if model_takes_temperature(model):
+            payload["temperature"] = temperature
+        payload["max_tokens"] = max_tokens
         if response_format:
             payload["response_format"] = response_format
         if tools:
@@ -2149,7 +2174,8 @@ _model_pricing: dict[str, tuple[float, float]] = {}
 _model_context: dict[str, int] = {}
 
 # model id -> the request parameters its endpoints take (the catalogue's
-# supported_parameters), from the provider catalogue. Read by model_can_reason.
+# supported_parameters), from the provider catalogue. Read by model_can_reason and
+# model_takes_temperature.
 _model_parameters: dict[str, frozenset[str]] = {}
 
 
@@ -2165,6 +2191,22 @@ def model_can_reason(model: str | None) -> bool:
     """
     listed = _model_parameters.get(model or "")
     return listed is None or "reasoning" in listed
+
+
+def model_takes_temperature(model: str | None) -> bool:
+    """Whether a temperature may be sent to this model.
+
+    Read the way model_can_reason reads reasoning. Found 2026-12-08, on the owner's
+    computer: with OPENROUTER_REQUIRE_PARAMETERS on, preflight failed the recompute
+    seat because none of its model's five endpoints lists temperature, so every call
+    would have found no provider. Before the serving plan require_parameters was off,
+    the router did not filter on it, and the maker served 1,014 of the tier's 1,053
+    logged calls (the OpenRouter log, September to December 2026). False only when
+    the catalogue lists the model's parameters without temperature; a model it does
+    not list, or lists with no parameters, is sent the temperature the call asked for.
+    """
+    listed = _model_parameters.get(model or "")
+    return listed is None or "temperature" in listed
 
 
 def _premium_timeout() -> httpx.Timeout:
@@ -2342,6 +2384,7 @@ async def check_models() -> dict[str, dict]:
         # Listed since the API audit of 2026-11-16: a wrong model on either
         # tier showed only when a run reached it, and health said "ok".
         ("recompute", settings.model_recompute),
+        ("progress", settings.model_progress),
         ("decision", settings.model_decision),
         ("reader", settings.model_reader),
         ("check", settings.model_check),
@@ -2509,6 +2552,9 @@ def rebuild_function_models() -> None:
         # so the recompute node skips rather than falling back.
         **({"recompute": settings.model_recompute}
            if settings.model_recompute else {}),
+        # The progress tier: unset, the judge calls the recompute tier.
+        **({"progress": settings.model_progress}
+           if settings.model_progress else {}),
         # The decision tier: same optional-tier contract, no fallback.
         **({"decision": settings.model_decision}
            if settings.model_decision else {}),

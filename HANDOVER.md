@@ -3,7 +3,7 @@
 > **This file is an archive.** Its narrative is the snapshot of 2026-10-21 and later sections were added as work went on. For where things stand now, read [`docs/HANDOVER-ONE-PAGE.md`](docs/HANDOVER-ONE-PAGE.md), [`docs/release-notes.md`](docs/release-notes.md) and [`docs/MODELS.md`](docs/MODELS.md). The test count in line 4 is kept true by a guard; the rest is history.
 
 **Repo:** `github.com/ohioy000/autornd-os` (public), the shared repository every agent works through; its `main` is the truth.
-**Tests:** 3147 · **Date of this snapshot:** 2026-10-21, counts re-derived against the tree under test
+**Tests:** 3159 · **Date of this snapshot:** 2026-10-21, counts re-derived against the tree under test
 
 > **Ruling D27 (2026-09-25):** the sha stamp is deleted — a fact about the tree you are on is verifiable there; a relationship to main is not, before you merge. The test count remains because it is a property of the tree under test. If a reader needs the sha, git answers that question and cannot be stale because it is the answer rather than a copy of it.
 
@@ -335,7 +335,7 @@ evals/
   grounding/*.yaml       ★  8 sectors graded against published figures
 
 profiles/*.yaml             ten tracked profiles (§5)
-tests/                      133 files, 3147 tests
+tests/                      133 files, 3159 tests
 
 ```
 
@@ -747,7 +747,7 @@ D31 below. If any credential is later shown exposed, this disposition
 is revoked and the warning re-opens with a date.
 ```
 
-### 3.7 Test distribution (3147 total)
+### 3.7 Test distribution (3159 total)
 
 Regenerated from `pytest tests/ --collect-only -q` on 2026-12-08 (133 files).
 
@@ -760,7 +760,7 @@ Regenerated from `pytest tests/ --collect-only -q` on 2026-12-08 (133 files).
 | test_api.py | 52 | test_auth.py | 35 |
 | test_blocked_on.py | 29 | test_budget_stop_scoring.py | 5 |
 | test_budget_transparency.py | 11 | test_check_review.py | 11 |
-| test_check_rounds.py | 18 | test_check_tool_dirs.py | 8 |
+| test_check_rounds.py | 19 | test_check_tool_dirs.py | 8 |
 | test_citation_demand.py | 12 | test_command_template.py | 38 |
 | test_compute_check.py | 21 | test_convergence.py | 65 |
 | test_coverage_shapes.py | 46 | test_cut_off_answers.py | 42 |
@@ -784,7 +784,7 @@ Regenerated from `pytest tests/ --collect-only -q` on 2026-12-08 (133 files).
 | test_node_token_ceilings.py | 8 | test_none_stated.py | 64 |
 | test_pdf_read.py | 34 | test_phase_timing.py | 3 |
 | test_preflight.py | 35 | test_preflight_gate.py | 32 |
-| test_preflight_policy.py | 15 | test_premium_limit.py | 30 |
+| test_preflight_policy.py | 22 | test_premium_limit.py | 30 |
 | test_preregistration_precedence.py | 14 | test_prior_artifact_revision.py | 3 |
 | test_profile_escalation_words.py | 11 | test_profile_framing.py | 12 |
 | test_profile_lineup.py | 13 | test_profile_pin_coverage.py | 37 |
@@ -803,7 +803,7 @@ Regenerated from `pytest tests/ --collect-only -q` on 2026-12-08 (133 files).
 | test_run_memory.py | 23 | test_run_record.py | 7 |
 | test_runtime_dependencies.py | 1 | test_schema_wiring.py | 16 |
 | test_scope_rule.py | 3 | test_scoping_effort.py | 4 |
-| test_seat_efforts.py | 11 | test_serving_ledger.py | 7 |
+| test_seat_efforts.py | 15 | test_serving_ledger.py | 7 |
 | test_serving_policy.py | 37 | test_settings.py | 23 |
 | test_settings_map.py | 5 | test_shipped_examples.py | 15 |
 | test_source_check.py | 165 | test_specialists.py | 11 |
@@ -858,7 +858,7 @@ surface, and the tiers nobody has measured. §5.
 
 ### 4.2 Known bugs, blockers and failing tests
 
-**No failing unit tests — 3147/3147 pass or are skipped by design (2 skipped: the golden-fixture writers, which run only with `WRITE_GOLDEN`).** Everything below is a live-behaviour
+**No failing unit tests — 3159/3159 pass or are skipped by design (2 skipped: the golden-fixture writers, which run only with `WRITE_GOLDEN`).** Everything below is a live-behaviour
 
 **Accuracy, as measured and as it may be said (2026-11-25).** The first hold-out asked again with every addition on read 104 of 126 right (82.5 percent) against 113 of 126 (89.7 percent) before; 16 of the 17 missing answers were provider failures, and of the answers made 104 of 109 (95.4 percent) were right against 113 of 122 (92.6 percent), p = 0.27 one-sided. So the data show no clear gain and no clear loss from the additions; per answer made the harness sits at 93 to 95 percent on this set both times, and the second hold-out's figure is the fresh one. The failures traced since were retrieval, not reasoning, and are fixed at their roots: an empty script frame read as a page, a fetch that hung on an IPv6 address first, a wrong edition of a rule. Record: `docs/reviews/2026-11-24-first-holdout-same-set.md` on the evals record branch, and the 2026-11-25 reviews there.
 

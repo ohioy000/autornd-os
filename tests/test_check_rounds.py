@@ -128,6 +128,19 @@ class TestCheckRounds:
         assert len(implement) == 50
         assert self.judged == []
 
+    async def test_the_judge_runs_on_its_own_tier_with_no_recompute_model(
+            self, db_session, monkeypatch):
+        """The owner, 2026-12-08: the judge may have a model of its own, the recompute
+        tier being the general samples'. With only that set, the judge still runs.
+        Break-proof: skip the judge whenever the recompute tier is unset and this fails."""
+        from autornd.routing.openrouter import OpenRouterClient
+
+        monkeypatch.setitem(OpenRouterClient.FUNCTION_MODELS, "progress", "vendor/progress-tier")
+        row, implement, made = await self._run(
+            db_session, monkeypatch, [FAILED], judge_model=None)
+        assert len(implement) == 2
+        assert self.judged == [(1, 2)]
+
     async def test_with_the_check_off_the_workflow_runs_once(
             self, db_session, monkeypatch):
         row, implement, made = await self._run(

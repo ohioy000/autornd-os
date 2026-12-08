@@ -55,7 +55,11 @@ REQUIRED_TIERS = ("triage", "engineering", "architecture",
 # harness (research.py runs it on every long page whenever MODEL_READER is
 # set): a 'reader:' pin was refused the same way, and its model's endpoint
 # was never looked at.
-OPTIONAL_TIERS = ("ranker", "premium", "judge", "recompute", "decision", "reader", "check")
+#
+# The progress tier joined with its setting on 2026-12-08 (the owner: the
+# progress judge's own model is a fix for the mathematics workflow only).
+OPTIONAL_TIERS = ("ranker", "premium", "judge", "recompute", "progress", "decision",
+                  "reader", "check")
 
 # The parameters the harness sends, by call path. OpenRouter strips a pinned
 # endpoint that does not accept a parameter in the request: "Filter by
@@ -78,13 +82,16 @@ NON_PARAMETER_KEYS = frozenset({"model", "messages", "usage", "provider"})
 # premium tier calls "premium" (owner's ruling, 2026-12-03, #361): run 8 paid
 # for three calls and died on a 404 because its 'premium:' pin named a provider
 # that does not serve the premium model, and this check had called the pin unused.
+# The progress judge calls "progress" only when its tier has a model, else
+# "recompute" (OpenRouterClient.progress_function).
 CALL_FUNCTIONS = ("triage", "engineering", "architecture", "escalation",
                   "research", "search", "judge", "independent", "ranker",
-                  "recompute", "decision", "reader", "premium", "check")
+                  "recompute", "progress", "decision", "reader", "premium", "check")
 
 
-# A7 (ARCH-20260930-100): temperature is sent on every chat but not required
-# of an endpoint. No trace shows the router stripping an endpoint for
+# A7 (ARCH-20260930-100): temperature is sent on every chat to a model that takes
+# it (routing/openrouter.py, model_takes_temperature) but not required of an
+# endpoint by this pin check. No trace shows the router stripping an endpoint for
 # temperature alone, so its support is reported, not enforced, until one
 # does: evidence comes before strictness, as it comes before leniency.
 INFORMATIONAL_PARAMETERS = frozenset({"temperature"})
@@ -96,7 +103,7 @@ INFORMATIONAL_PARAMETERS = frozenset({"temperature"})
 # tests/test_preflight_policy.py drives each seat's real call and fails if a
 # function sends reasoning and is not listed here, or is listed and sends none.
 REASONING_FUNCTIONS = ("triage", "research", "architecture", "engineering",
-                       "premium", "recompute", "check", "reader")
+                       "premium", "recompute", "progress", "check", "reader")
 
 
 def required_parameters(function: str) -> tuple[str, ...]:
@@ -177,7 +184,7 @@ def _general_pins() -> list[str]:
 # fail on.
 PIN_FUNCTIONS = ("triage", "engineering", "architecture", "escalation",
                  "research", "search", "judge", "independent", "ranker",
-                 "recompute", "decision", "reader", "premium", "check")
+                 "recompute", "progress", "decision", "reader", "premium", "check")
 
 
 def _function_of(label: str) -> str:
@@ -231,6 +238,13 @@ def _pin_target(name: str, models: dict[str, str]) -> tuple[str | None, str]:
         if models.get("recompute"):
             return models["recompute"], ""
         return None, "MODEL_RECOMPUTE is unset, so no recompute call is made"
+    if name == "progress":
+        # As OpenRouterClient.progress_function: unset, the judge calls the
+        # recompute tier, so a 'progress:' pin is read by no call.
+        if models.get("progress"):
+            return models["progress"], ""
+        return None, ("MODEL_PROGRESS is unset, so the progress judge calls the "
+                      "recompute tier and reads its 'recompute:' entries")
     if name == "decision":
         if models.get("decision"):
             return models["decision"], ""
@@ -447,6 +461,9 @@ def _call_targets() -> dict[str, tuple[str, list[str]]]:
             model = client.independent_model() or ""
         elif function == "recompute":
             model = client.recompute_model() or ""
+        elif function == "progress":
+            # Only when the tier has a model: unset, the judge is the recompute seat.
+            model = client.progress_model() or ""
         elif function == "check":
             model = client.check_model() or ""
         elif function == "decision":
@@ -618,15 +635,20 @@ def check_parameters(targets: dict[str, tuple[str, list[str]]],
 
 
 def policy_parameters(function: str, model: str,
-                      reasons: dict[str, bool] | None = None) -> tuple[str, ...]:
+                      reasons: dict[str, bool] | None = None,
+                      temperatures: dict[str, bool] | None = None) -> tuple[str, ...]:
     """What an endpoint must list to serve a call while require_parameters is on.
 
     Every parameter the call sends, temperature included, since OpenRouter then
-    filters on all of them; and reasoning where the call sends it, unless the
-    catalogue lists the model without it, in which case the client sends none
-    (routing/openrouter.py, model_can_reason).
+    filters on all of them; but no temperature, nor reasoning where the call sends
+    it, when the catalogue lists the model without it, since the client then sends
+    none (routing/openrouter.py, model_takes_temperature and model_can_reason).
     """
     sent = list(sent_parameters(function))
+    tempered = (temperatures or {}).get(
+        model, (temperatures or {}).get(_base_model(model), True))
+    if not tempered:
+        sent = [p for p in sent if p != "temperature"]
     listed = (reasons or {}).get(model, (reasons or {}).get(_base_model(model), True))
     if function in REASONING_FUNCTIONS and listed:
         sent.append("reasoning")
@@ -643,7 +665,9 @@ def _tag(endpoint: dict) -> str:
 
 
 def _policy_rules(function: str, model: str, preferences: dict,
-                  reasons: dict[str, bool] | None) -> list[tuple[str, str, object]]:
+                  reasons: dict[str, bool] | None,
+                  temperatures: dict[str, bool] | None = None
+                  ) -> list[tuple[str, str, object]]:
     """The rules of the policy a call is sent with, in the order they are read:
     (a short name, the rule in full, why it removes an endpoint or None)."""
     rules: list[tuple[str, str, object]] = []
@@ -657,7 +681,7 @@ def _policy_rules(function: str, model: str, preferences: dict,
 
         rules.append(("the floor", f"the precision floor ({', '.join(floor)})", below))
     if preferences.get("require_parameters"):
-        needed = policy_parameters(function, model, reasons)
+        needed = policy_parameters(function, model, reasons, temperatures)
 
         def lacking(endpoint: dict, needed=needed) -> str | None:
             if "supported_parameters" not in endpoint:
@@ -704,7 +728,8 @@ def _closing(subject: str, model: str, candidates: list[dict],
 
 def check_policy(targets: dict[str, tuple[str, list[str]]],
                  listings: dict[str, list[dict]],
-                 reasons: dict[str, bool] | None = None) -> list[Finding]:
+                 reasons: dict[str, bool] | None = None,
+                 temperatures: dict[str, bool] | None = None) -> list[Finding]:
     """Pure: does every seat keep an endpoint under the owner's serving policy?
 
     The serving plan of 2026-12-08 (its rollout, step 2): with fallbacks off,
@@ -739,7 +764,7 @@ def check_policy(targets: dict[str, tuple[str, list[str]]],
                 f"blind — no endpoint listing for {model}, so whether any "
                 f"endpoint passes the policy is unknown")))
             continue
-        rules = _policy_rules(function, model, preferences, reasons)
+        rules = _policy_rules(function, model, preferences, reasons, temperatures)
         if order and not provider_fallbacks_allowed():
             candidates: list[dict] = []
             for entry in order:
@@ -785,6 +810,10 @@ async def run() -> list[Finding]:
     # is sent none, so no endpoint of it is asked to take it.
     reasons = {m["id"]: "reasoning" in m["supported_parameters"] for m in catalogue
                if isinstance(m.get("supported_parameters"), list) and m["supported_parameters"]}
+    # And which take a temperature, read the same way (model_takes_temperature).
+    temperatures = {m["id"]: "temperature" in m["supported_parameters"] for m in catalogue
+                    if isinstance(m.get("supported_parameters"), list)
+                    and m["supported_parameters"]}
     endpoints: dict[str, set[str]] = {}
     listings: dict[str, list[dict]] = {}
     # The model each pin lands on, as the client resolves it (A6): a 'judge:'
@@ -820,7 +849,7 @@ async def run() -> list[Finding]:
             + check_profile_pins(profile_pins, list_profiles(), known, endpoints)
             + check_parameters(targets, listings)
             + check_temperature(targets, listings)
-            + check_policy(targets, listings, reasons))
+            + check_policy(targets, listings, reasons, temperatures))
 
 
 def main() -> int:

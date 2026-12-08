@@ -27,7 +27,8 @@ from autornd.engine.phases import PREMIUM_EFFORT, TOP_EFFORT
 from autornd.engine.progress import JUDGE_EFFORT, PROGRESS_MAX_TOKENS
 from autornd.models.verdicts import TriageVerdict
 from autornd.routing import openrouter
-from autornd.routing.openrouter import OpenRouterClient, model_can_reason
+from autornd.routing.openrouter import (OpenRouterClient, model_can_reason,
+                                        model_takes_temperature)
 from tests.conftest import make_mock_response
 from tests.test_serving_policy import _Capture
 
@@ -104,6 +105,22 @@ class TestEachSeatSendsItsEffort:
         assert seen[0]["reasoning"] == {"effort": "max"}
         assert seen[0]["max_tokens"] == 65536
 
+    async def test_the_progress_judge_runs_on_its_own_tier_when_that_has_a_model(
+            self, monkeypatch):
+        """The owner, 2026-12-08: the judge's new model was a fix for the mathematics
+        workflow, not for the whole harness, so the judge has a tier of its own and the
+        recompute samples keep theirs. With that tier unset the judge runs on the
+        recompute tier, as the test above shows. Break-proof: name "recompute" in
+        judge_progress again and this fails."""
+        monkeypatch.setitem(OpenRouterClient.FUNCTION_MODELS, "progress", "vendor/progress-tier")
+        client, seen = _recording({"progress": True, "fixed": ["a"], "unchanged": []})
+        round_ = {"iteration": 1, "summary": "s", "problems": ["p"]}
+        await progress.judge_progress(client, "r", round_, {**round_, "iteration": 2})
+        assert seen[0]["function"] == "progress"
+        assert seen[0]["reasoning"] == {"effort": "max"}
+        assert seen[0]["max_tokens"] == 65536
+        assert client.get_model("progress") == "vendor/progress-tier"
+
 
 @pytest.fixture
 def catalogue(monkeypatch):
@@ -154,6 +171,44 @@ class TestReasoningGoesOnlyToModelsThatCanReason:
         await client.chat(function="search", system_prompt="s", user_message="u",
                           model="vendor/plain", reasoning={"effort": "xhigh"})
         assert client.no_reasoning_by_function == {}
+
+
+@pytest.mark.asyncio
+class TestTemperatureGoesOnlyToModelsThatTakeIt:
+    """With require_parameters on, OpenRouter refuses an endpoint that does not list a
+    parameter the call sends, and no endpoint of the recompute tier's model lists
+    temperature (preflight on the owner's computer, 2026-12-08), so that seat had no
+    provider at all. Before the serving plan require_parameters was off and the router
+    did not filter on it. The catalogue says which models take it, as it says which
+    can reason."""
+
+    async def test_a_model_listed_without_temperature_is_sent_none(self, catalogue):
+        """Break-proof: take the gate out of chat() and this fails."""
+        catalogue["vendor/no-temperature"] = frozenset({"max_tokens", "response_format",
+                                                        "reasoning"})
+        client = _client()
+        await client.chat(function="recompute", system_prompt="s", user_message="u",
+                          model="vendor/no-temperature", temperature=0.0, max_tokens=512)
+        _, body = client._client.posts[0]
+        assert "temperature" not in body
+        assert body["max_tokens"] == 512
+
+    async def test_a_model_listed_with_temperature_is_sent_it(self, catalogue):
+        catalogue["vendor/tempered"] = frozenset({"temperature", "max_tokens"})
+        client = _client()
+        await client.chat(function="engineering", system_prompt="s", user_message="u",
+                          model="vendor/tempered", temperature=0.1)
+        _, body = client._client.posts[0]
+        assert body["temperature"] == 0.1
+
+    async def test_a_model_the_catalogue_does_not_list_is_sent_it_as_asked(self, catalogue):
+        client = _client()
+        await client.chat(function="engineering", system_prompt="s", user_message="u",
+                          model="vendor/unlisted", temperature=0.3)
+        _, body = client._client.posts[0]
+        assert body["temperature"] == 0.3
+        assert model_takes_temperature("vendor/unlisted") is True
+        assert model_takes_temperature(None) is True
 
 
 @pytest.mark.asyncio
