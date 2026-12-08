@@ -319,11 +319,28 @@ class PhaseRunner:
             )
         if node.prompt == "implement":
             self._implement_nodes.add(node.id)
-        verdict, responses = await handler(node, state)
+        # The serving plan of 2026-12-08: every call this node makes is put
+        # against it in the call record (routing/openrouter.py, call_phase).
+        from autornd.routing.openrouter import call_phase
+        phase = call_phase.set(node.id)
+        try:
+            verdict, responses = await handler(node, state)
+        finally:
+            call_phase.reset(phase)
         self._record(node, verdict, responses, state)
         return verdict
 
     async def run_check(self, node: Node, state: ExecutionState) -> Result:
+        # As run_ai: the context node's research, search, ranker and reader calls,
+        # and every other check's, are put against the node in the call record.
+        from autornd.routing.openrouter import call_phase
+        phase = call_phase.set(node.id)
+        try:
+            return await self._run_check(node, state)
+        finally:
+            call_phase.reset(phase)
+
+    async def _run_check(self, node: Node, state: ExecutionState) -> Result:
         if node.check == "build_context":
             return await self._build_context(state, node)
         if node.check == "verify_grounding":

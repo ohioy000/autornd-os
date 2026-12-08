@@ -371,6 +371,9 @@ async def expand_queries(client, request: str) -> list[str]:
             # 189 s and '$0.034' on X12, where an earlier probe of the same
             # call had used 1,123.
             reasoning={"effort": "medium"},
+            # The serving plan of 2026-12-08: a reply without this key is an
+            # empty reply, asked again, and on the record if it stays empty.
+            expect_keys=("queries",),
         )
         queries = [q for q in data.get("queries", []) if isinstance(q, str) and q.strip()]
         return queries[:4] or [request]
@@ -462,6 +465,7 @@ async def synthesize_briefing(client, request: str, chunks: list[dict],
             temperature=0.1,
             max_tokens=settings.research_max_tokens,
             reasoning={"effort": "medium"},
+            expect_keys=("briefing", "gaps", "blocking_gaps"),
         )
         briefing = (data.get("briefing") or "").strip()
         if not briefing:
@@ -718,6 +722,8 @@ async def analyze_request(client, request: str) -> tuple[str, list[str]]:
             # 1,030 tokens and all four units run through it were right.
             max_tokens=settings.research_max_tokens,
             reasoning={"effort": "medium"},
+            expect_keys=("objective", "unknowns", "blocking_unknowns", "assumptions",
+                         "considerations"),
         )
     except BudgetExceeded:
         raise

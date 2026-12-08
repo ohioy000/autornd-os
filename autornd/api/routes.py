@@ -24,7 +24,7 @@ from autornd.engine.workflow import (
     workflow_path,
 )
 from autornd.graph import checks
-from autornd.models.workflow import PhaseResult, Workflow, WorkflowStatus
+from autornd.models.workflow import CallRecord, PhaseResult, Workflow, WorkflowStatus
 from autornd.routing.openrouter import BudgetExceeded, OpenRouterClient
 from autornd.routing.pins import tier_model
 
@@ -343,6 +343,11 @@ class WorkflowDetail(WorkflowSummary):
     # limit — the premium model, its price per output token, and what a long
     # reply costs at it. Submit again with premium_limit_usd. Null otherwise.
     premium_limit_needed: dict | None = None
+    # The call record (the serving plan of 2026-12-08, migration 3): every attempt
+    # of every model call the run made, oldest first, with the node it was made for,
+    # the provider that answered, its tokens and reasoning tokens, its finish reason,
+    # its cost and what it came to. Empty for a run made before the record existed.
+    calls: list[dict] = Field(default_factory=list)
 
 
 # A number as an answer states it, its sign, and the word that follows it,
@@ -1097,7 +1102,7 @@ async def submit_workflow_sync(
         _run_gate.release(caller, body.request, name)
 
     await session.refresh(workflow, ["phases"])
-    return {"data": _detail(workflow)}
+    return {"data": _detail(workflow, await _calls_of(session, workflow.id))}
 
 
 @router.get("/workflows")
@@ -1168,10 +1173,27 @@ async def get_workflow(
     session: AsyncSession = Depends(get_session),
 ):
     workflow = await _load_owned_workflow(workflow_id, request, session)
-    return {"data": _detail(workflow)}
+    return {"data": _detail(workflow, await _calls_of(session, workflow.id))}
 
 
-def _detail(w: Workflow) -> WorkflowDetail:
+async def _calls_of(session: AsyncSession, workflow_id: int) -> list[dict]:
+    """The run's call record, oldest first (the serving plan of 2026-12-08): every
+    attempt of every model call, with its tokens, its reasoning tokens, the
+    provider that answered and what the attempt came to."""
+    rows = (await session.execute(
+        select(CallRecord).where(CallRecord.workflow_id == workflow_id)
+        .order_by(CallRecord.id))).scalars().all()
+    return [{
+        "phase": r.phase, "tier": r.tier, "model": r.model, "provider": r.provider,
+        "prompt_tokens": r.prompt_tokens, "completion_tokens": r.completion_tokens,
+        "reasoning_tokens": r.reasoning_tokens, "finish_reason": r.finish_reason,
+        "attempt": r.attempt, "cost": round(r.cost or 0.0, 6), "effort": r.effort,
+        "outcome": r.outcome,
+        "created_at": r.created_at.isoformat() if r.created_at else None,
+    } for r in rows]
+
+
+def _detail(w: Workflow, calls: list[dict] | None = None) -> WorkflowDetail:
     phases = sorted(w.phases, key=lambda p: p.created_at)
     candidate = next((json.loads(p.verdict_json) for p in reversed(phases)
                       if p.phase == "candidate"), None)
@@ -1218,6 +1240,7 @@ def _detail(w: Workflow) -> WorkflowDetail:
         confirmations=_confirmations(backed, answer is not None),
         premium_limit_needed=next((v for phase, v in verdicts
                                    if phase == "premium_limit"), None),
+        calls=list(calls or []),
         id=w.id,
         request=w.request,
         status=w.status.value,
