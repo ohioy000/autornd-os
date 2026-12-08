@@ -50,13 +50,14 @@ SERVING_POLICY_SETTINGS = (
 # plan): xhigh on every seat, "chosen as the safest for price", but the progress
 # judge (max, engine/progress.py JUDGE_EFFORT) and the premium answer (high,
 # engine/phases.py PREMIUM_EFFORT); the check keeps TOP_EFFORT, and the recompute
-# samples think with reasoning off (owner, later on 2026-12-08: a simple step that
-# should not think long; engine/phases.py run_recompute). It replaces the
-# ruling of 21 November (research at medium) and turns the absence check's
-# reasoning on. OpenRouter gives a budget model about 95% of a call's token ceiling
-# at xhigh, so each seat whose ceiling would leave its reply too little room has it
-# raised with the effort (research, asks, the reader and the absence check, to
-# 65,536). After the 12-request probe of 2026-12-08, on the owner's go-ahead to set
+# samples send no reasoning option, so the model's own default decides (owner,
+# later on 2026-12-08: first thinking off, a simple step that should not think
+# long, then the default again after the probe; engine/phases.py run_recompute).
+# It replaces the ruling of 21 November (research at medium) and turns the absence
+# check's reasoning on. OpenRouter gives a budget model about 95% of a call's token
+# ceiling at xhigh, so each seat whose ceiling would leave its reply too little room
+# has it raised with the effort (research, asks, the reader and the absence check,
+# to 65,536). After the 12-request probe of 2026-12-08, on the owner's go-ahead to set
 # each seat from its numbers, the asks call and the page reader are off again, as
 # they were before the plan: at xhigh each ran out of tokens with nothing written
 # (2 of 12 asks calls, 3 of 65 reader calls), while off the asks call never failed
