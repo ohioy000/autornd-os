@@ -30,6 +30,27 @@ PINNABLE_TIERS = (
     "ranker", "premium", "judge", "recompute", "reader", "decision", "check",
 )
 
+# The precisions OpenRouter's provider.quantizations accepts, as its routing
+# documentation lists them (read 2026-12-08). OPENROUTER_QUANTIZATIONS may name
+# only these, so a typo stops the server instead of leaving a seat with no
+# provider at its first call.
+QUANTIZATIONS = (
+    "int4", "int8", "fp4", "mxfp4", "nvfp4", "fp6", "fp8", "mxfp8", "fp16",
+    "bf16", "fp32", "unknown",
+)
+
+# The serving-policy settings, in the order the refusal at start names them.
+SERVING_POLICY_SETTINGS = (
+    "openrouter_quantizations", "openrouter_quantizations_skip",
+    "openrouter_require_parameters", "openrouter_data_collection",
+    "openrouter_zdr", "openrouter_policy_exempt",
+)
+
+
+def setting_list(raw: str) -> list[str]:
+    """A comma-separated setting as its stripped, lower-case, non-empty parts."""
+    return [part.strip().lower() for part in (raw or "").split(",") if part.strip()]
+
 
 class ProfilePin(NamedTuple):
     """One profile's own model for one tier, and the provider that serves it ('' for none)."""
@@ -200,6 +221,49 @@ class Settings(BaseSettings):
     # pin is still tried first; who answers is recorded per call, so the
     # ledger keeps attribution. Owner config (like the order itself).
     openrouter_provider_fallbacks: str = ""
+
+    # The serving policy, on the owner's rulings of 2026-12-08: "fp8 min if not
+    # 16 when available", "always us when possible and never shared data", and
+    # MiniMax excepted while it is under test. Each setting is a field of the
+    # request's provider object (routing/openrouter.py, provider_preferences),
+    # and each is empty by default, so with none set every request is the one
+    # sent before. The owner sets them in .env (G-3).
+    #
+    # Why all of them together, from the OpenRouter log of December (88,161
+    # calls): GLM 5.3's 194 December calls all went to Together, which declares
+    # no precision; a third came back as one token, and every one reported 0
+    # reasoning tokens though the harness asked for medium effort. In November
+    # the same model on Wafer's fp4 endpoint returned one token on none of 5,598
+    # calls, so the floor alone fixes neither failure. The step-5 judge's 11
+    # calls on Together also reported 0 reasoning tokens at xhigh, and the one
+    # call StepFun served itself did reason. require_parameters is the part that
+    # keeps a call off a provider that drops a parameter we send.
+    #
+    # Only endpoints at these precisions (provider.quantizations), from
+    # QUANTIZATIONS above: the ruling's value is fp8,mxfp8,fp16,bf16,fp32, which
+    # leaves out fp4, mxfp4, nvfp4, fp6, int4, int8 and unknown.
+    openrouter_quantizations: str = ""
+    # Tiers that get no precision floor. For closed models served only by their
+    # maker, whose endpoints list no precision (the ruling names search and
+    # decision); the maker's own serving is the real model.
+    openrouter_quantizations_skip: str = ""
+    # On: only providers that support every parameter the call sends, reasoning
+    # and response_format included (provider.require_parameters).
+    openrouter_require_parameters: bool = False
+    # allow or deny (provider.data_collection). deny: never a provider that
+    # stores data non-transiently or may train on it.
+    openrouter_data_collection: str = ""
+    # Tiers served only with zero data retention (provider.zdr), or all.
+    # Stricter than deny; set per tier once preflight shows a qualifying
+    # endpoint keeps no data.
+    openrouter_zdr: str = ""
+    # Model ids exempt from the data rules and from OPENROUTER_PROVIDER_ORDER,
+    # comma separated: the owner's temporary exception for a model under test
+    # whose only provider is outside the US and whose data practice is not
+    # known. The precision floor and require_parameters still apply to it. The
+    # server and preflight name every exempt model at start, every time, so an
+    # exception cannot be forgotten; remove the line when the test ends.
+    openrouter_policy_exempt: str = ""
 
     max_iterations: int = 5
 
@@ -516,6 +580,72 @@ class Settings(BaseSettings):
         parse_profile_models(v)
         return v
 
+    # The serving policy's settings are refused at start when malformed: a value
+    # OpenRouter does not know would leave a seat with no provider at its first
+    # call, mid-run, with fallbacks off.
+    @field_validator("openrouter_quantizations")
+    @classmethod
+    def validate_quantizations(cls, v: str) -> str:
+        wanted = setting_list(v)
+        unknown = [q for q in wanted if q not in QUANTIZATIONS]
+        if unknown:
+            raise ValueError(
+                f"'{unknown[0]}' is not a precision OpenRouter lists. The precisions "
+                f"are {', '.join(QUANTIZATIONS)}.")
+        return ",".join(wanted)
+
+    @field_validator("openrouter_quantizations_skip")
+    @classmethod
+    def validate_quantizations_skip(cls, v: str) -> str:
+        tiers = setting_list(v)
+        unknown = [t for t in tiers if t not in PINNABLE_TIERS]
+        if unknown:
+            raise ValueError(
+                f"'{unknown[0]}' is not a tier. The tiers are {', '.join(PINNABLE_TIERS)}.")
+        return ",".join(tiers)
+
+    @field_validator("openrouter_require_parameters", mode="before")
+    @classmethod
+    def validate_require_parameters(cls, v):
+        if isinstance(v, bool):
+            return v
+        text = str(v if v is not None else "").strip().lower()
+        if text in ("", "0", "false", "no", "off"):
+            return False
+        if text in ("1", "true", "yes", "on"):
+            return True
+        raise ValueError(f"'{v}' is not on or off. Write 1 to turn it on, or leave it empty.")
+
+    @field_validator("openrouter_data_collection")
+    @classmethod
+    def validate_data_collection(cls, v: str) -> str:
+        text = (v or "").strip().lower()
+        if text not in ("", "allow", "deny"):
+            raise ValueError(f"'{v}' is not allow or deny. Write deny, allow, or leave it empty.")
+        return text
+
+    @field_validator("openrouter_zdr")
+    @classmethod
+    def validate_zdr(cls, v: str) -> str:
+        tiers = setting_list(v)
+        unknown = [t for t in tiers if t != "all" and t not in PINNABLE_TIERS]
+        if unknown:
+            raise ValueError(
+                f"'{unknown[0]}' is not a tier. Write all, or tiers from "
+                f"{', '.join(PINNABLE_TIERS)}.")
+        return ",".join(tiers)
+
+    @field_validator("openrouter_policy_exempt")
+    @classmethod
+    def validate_policy_exempt(cls, v: str) -> str:
+        models = setting_list(v)
+        bad = [m for m in models if "/" not in m or any(ch.isspace() for ch in m)]
+        if bad:
+            raise ValueError(
+                f"'{bad[0]}' is not a model id: it must look like vendor/name, with a "
+                f"'/' and no spaces.")
+        return ",".join(models)
+
     @field_validator("log_level")
     @classmethod
     def validate_log_level(cls, v: str) -> str:
@@ -596,6 +726,16 @@ def _profile_models_help(problems: list[str]) -> str:
     ])
 
 
+def _serving_policy_help(problems: list[tuple[str, str]]) -> str:
+    return "\n".join([
+        "AutoRnD is not configured — the serving policy is malformed.",
+        "",
+        *[f"  {name.upper()}: {problem}" for name, problem in problems],
+        "",
+        "Fix the line in .env, or leave it empty to send no such rule.",
+    ])
+
+
 def _build_settings() -> "Settings":
     try:
         cfg = Settings()
@@ -612,6 +752,13 @@ def _build_settings() -> "Settings":
         ]
         if not bad and pins_bad:
             raise SystemExit(_profile_models_help(pins_bad)) from exc
+        policy_bad = [
+            (str(e["loc"][0]), str(e.get("msg", "")).removeprefix("Value error, "))
+            for e in exc.errors()
+            if str(e["loc"][0]) in SERVING_POLICY_SETTINGS
+        ]
+        if not bad and policy_bad:
+            raise SystemExit(_serving_policy_help(policy_bad)) from exc
         if not bad:
             raise
         raise SystemExit(_config_help(

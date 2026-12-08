@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 from pydantic import ValidationError
 
-from autornd.config import PINNABLE_TIERS, settings
+from autornd.config import PINNABLE_TIERS, setting_list, settings
 from autornd.routing.pins import active_pin, pinned_order, pins_by_profile, tier_model
 
 logger = logging.getLogger(__name__)
@@ -170,6 +170,21 @@ def provider_order_for(function: str) -> list[str]:
     tier (an arm that names its own serving) is left to the order above. With
     no pin set nothing here changes.
     """
+    pinned = pinned_order(_serving_tier(function))
+    if pinned is not None:
+        return pinned
+    return _listed_order(function)
+
+
+def _serving_tier(function: str) -> str:
+    """The tier whose model, and so whose serving, a call with this function runs on.
+
+    One resolution for the provider order (a profile's pin) and the serving policy
+    (provider_preferences), so the two cannot drift: the independent call follows
+    premium when that has a model, else architecture; a premium role with no premium
+    model follows architecture; a tier with no model of its own and no pin follows
+    engineering. Any other name, a tier or an arm's own, is itself.
+    """
     source = function.lower()
     if source == "independent":
         source = "premium" if tier_model("premium", settings.model_premium) else "architecture"
@@ -182,10 +197,14 @@ def provider_order_for(function: str) -> list[str]:
     elif (source in PINNABLE_TIERS and source not in OpenRouterClient.FUNCTION_MODELS
           and active_pin(source) is None):
         source = "engineering"
-    pinned = pinned_order(source)
-    if pinned is not None:
-        return pinned
+    return source
 
+
+def _listed_order(function: str) -> list[str]:
+    """OPENROUTER_PROVIDER_ORDER's providers for a call: its own entry, else the general list.
+
+    Read under the call's own function name, as it always was; a profile's pin is
+    read first by provider_order_for."""
     raw = (settings.openrouter_provider_order or "").strip()
     if not raw:
         return []
@@ -208,6 +227,83 @@ def provider_order_for(function: str) -> list[str]:
     if function.lower() in per_tier:
         return per_tier[function.lower()]
     return general
+
+
+def policy_exempt_models() -> list[str]:
+    """The model ids OPENROUTER_POLICY_EXEMPT names, lower case."""
+    return setting_list(settings.openrouter_policy_exempt)
+
+
+def exemption_warnings() -> list[str]:
+    """One warning per model OPENROUTER_POLICY_EXEMPT names, said at server start and in preflight."""
+    return [
+        f"{model} is exempt from the serving policy's data rules and provider order "
+        f"(OPENROUTER_POLICY_EXEMPT): its calls may go to a provider outside the US that "
+        f"keeps or trains on the data. The precision floor and require_parameters still "
+        f"apply. Remove it from OPENROUTER_POLICY_EXEMPT when its test ends."
+        for model in policy_exempt_models()
+    ]
+
+
+def policy_in_force() -> bool:
+    """Whether any serving-policy setting is set (OPENROUTER_QUANTIZATIONS and the rest)."""
+    return bool(setting_list(settings.openrouter_quantizations)
+                or settings.openrouter_require_parameters
+                or (settings.openrouter_data_collection or "").strip()
+                or setting_list(settings.openrouter_zdr))
+
+
+def serving_policy() -> dict[str, Any]:
+    """The serving policy in force, as the settings give it, for the health report and preflight."""
+    return {
+        "quantizations": setting_list(settings.openrouter_quantizations),
+        "quantizations_skip": setting_list(settings.openrouter_quantizations_skip),
+        "require_parameters": bool(settings.openrouter_require_parameters),
+        "data_collection": (settings.openrouter_data_collection or "").strip().lower() or None,
+        "zdr": setting_list(settings.openrouter_zdr),
+        "exempt_models": policy_exempt_models(),
+        "provider_order": (settings.openrouter_provider_order or "").strip() or None,
+        "allow_fallbacks": provider_fallbacks_allowed(),
+    }
+
+
+def provider_preferences(function: str, model: str | None = None) -> dict[str, Any] | None:
+    """The whole provider object a call sends, or None when there is nothing to send.
+
+    The order and allow_fallbacks are what provider_order_for gave before. The owner's
+    serving policy of 2026-12-08 adds, from its settings: the precision floor
+    (quantizations) unless the call's tier is skipped, require_parameters, the data
+    rule (data_collection) and zero retention (zdr) where named. Every request path
+    builds its object here (chat, decide, rerank), so a rule reaches every call.
+
+    The tier is _serving_tier's, the one provider_order_for reads a pin under. A model
+    OPENROUTER_POLICY_EXEMPT names keeps the floor and require_parameters and loses the
+    data rules and OPENROUTER_PROVIDER_ORDER, the US list; a profile's pin is the owner's
+    ratified serving for that model (G-2) and stays. With none of the new settings set
+    the object is what was sent before, key for key, and None where none was sent.
+    """
+    tier = _serving_tier(function)
+    exempt = bool(model) and model.lower() in policy_exempt_models()
+    order = provider_order_for(function)
+    if exempt and pinned_order(tier) is None:
+        order = []
+    preferences: dict[str, Any] = {}
+    if order:
+        preferences["order"] = order
+        preferences["allow_fallbacks"] = provider_fallbacks_allowed()
+    floor = setting_list(settings.openrouter_quantizations)
+    if floor and tier not in setting_list(settings.openrouter_quantizations_skip):
+        preferences["quantizations"] = floor
+    if settings.openrouter_require_parameters:
+        preferences["require_parameters"] = True
+    if not exempt:
+        collection = (settings.openrouter_data_collection or "").strip().lower()
+        if collection:
+            preferences["data_collection"] = collection
+        zero_retention = setting_list(settings.openrouter_zdr)
+        if "all" in zero_retention or tier in zero_retention:
+            preferences["zdr"] = True
+    return preferences or None
 
 
 def _raise_for_status(resp, what: str) -> None:
@@ -1208,10 +1304,9 @@ class OpenRouterClient:
         client = await self._get_client()
         body: dict[str, Any] = {"model": model, "state": state,
                                 "questions": questions}
-        order = provider_order_for("decision")
-        if order:
-            body["provider"] = {"order": order,
-                                "allow_fallbacks": provider_fallbacks_allowed()}
+        preferences = provider_preferences("decision", model)
+        if preferences is not None:
+            body["provider"] = preferences
         reservation = self._guard_spend(
             "decision", model, _prompt_bytes(json.dumps(body)), max_tokens=0)
         self._in_flight += 1
@@ -1322,13 +1417,11 @@ class OpenRouterClient:
         # determine behaviour: pinning each of five providers that served one
         # tier gave 28/36, 30/36 and 33/36 on the same suite at 12x price
         # spread. Leave unset for availability; set it when a run has to be
-        # reproducible or when quality has been measured.
-        order = provider_order_for(function)
-        if order:
-            payload["provider"] = {
-                "order": order,
-                "allow_fallbacks": provider_fallbacks_allowed(),
-            }
+        # reproducible or when quality has been measured. The serving policy's
+        # rules ride in the same object (provider_preferences).
+        preferences = provider_preferences(function, model)
+        if preferences is not None:
+            payload["provider"] = preferences
 
         # D45 (5): a call that fails after dispatch keeps its worst case. The
         # request left this process, so no actual cost will ever arrive to
@@ -1515,15 +1608,29 @@ class OpenRouterClient:
         reservation = self._guard_spend(
             "ranker", model,
             _prompt_bytes(query, *documents), max_tokens=0)
+        # The serving policy reaches the ranker too (owner's rulings of
+        # 2026-12-08): this post sent no provider object at all, which is why the
+        # ranker went to Fireworks and PrimeIntellect unasked in December. It is
+        # sent only while a policy setting is in force, so with none set the body
+        # is the one sent before, provider order or not. Whether /rerank accepts
+        # a provider object is not documented; the plan's first capped probe
+        # settles it, and its remedy if refused is to leave the ranker in
+        # OPENROUTER_QUANTIZATIONS_SKIP, which here sends no object at all.
+        body: dict[str, Any] = {
+            "model": model,
+            "query": query,
+            "documents": documents,
+            "top_n": top_n,
+        }
+        if (policy_in_force()
+                and "ranker" not in setting_list(settings.openrouter_quantizations_skip)):
+            preferences = provider_preferences("ranker", model)
+            if preferences is not None:
+                body["provider"] = preferences
         self._in_flight += 1
         reconciled = False
         try:
-            resp = await client.post("/rerank", json={
-                "model": model,
-                "query": query,
-                "documents": documents,
-                "top_n": top_n,
-            })
+            resp = await client.post("/rerank", json=body)
             _raise_for_status(resp, "rerank")
             data = resp.json()
             usage = data.get("usage", {}) or {}

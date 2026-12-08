@@ -1504,7 +1504,7 @@ async def update_settings(body: SettingsUpdate, request: Request):
 @router.get("/health")
 async def health():
     from autornd.config import settings
-    from autornd.routing.openrouter import get_model_status, unpriced_tiers
+    from autornd.routing.openrouter import get_model_status, serving_policy, unpriced_tiers
 
     model_status = get_model_status()
     # `None` means the catalogue check itself failed — that is a degraded state,
@@ -1528,6 +1528,10 @@ async def health():
         # whether an API run refuses a call to one rather than making it.
         "unpriced_models": unpriced_tiers(),
         "refuse_unpriced_calls": settings.refuse_unpriced_calls,
+        # The serving policy in force and every model exempt from it (owner's
+        # rulings of 2026-12-08), named here as the unpriced tiers are, so an
+        # exception made for a test is in plain view while it lasts.
+        "serving_policy": serving_policy(),
         "models": model_status,
     }
 

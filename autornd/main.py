@@ -62,7 +62,7 @@ async def lifespan(app: FastAPI):
             "%d run(s) were in flight when the server last stopped; each "
             "was ended as blocked", stranded)
 
-    from autornd.routing.openrouter import check_models
+    from autornd.routing.openrouter import check_models, exemption_warnings
     logger = logging.getLogger("autornd")
 
     # Ruling D45 (1): an open server is logged at startup and reported by
@@ -84,6 +84,11 @@ async def lifespan(app: FastAPI):
             "API_KEY is set but JWT_SECRET is not: account logins work until "
             "the server restarts, then every token is refused. Set JWT_SECRET "
             "in .env to keep them.")
+
+    # The owner's ruling of 2026-12-08: an exempt model is named at every start,
+    # so an exception made for a test cannot outlive the test unnoticed.
+    for line in exemption_warnings():
+        logger.warning(line)
 
     try:
         status = await check_models()
