@@ -53,18 +53,21 @@ SERVING_POLICY_SETTINGS = (
 # samples send no reasoning option, so the model's own default decides (owner,
 # later on 2026-12-08: first thinking off, a simple step that should not think
 # long, then the default again after the probe; engine/phases.py run_recompute).
-# It replaces the ruling of 21 November (research at medium) and turns the absence
-# check's reasoning on. OpenRouter gives a budget model about 95% of a call's token
-# ceiling at xhigh, so each seat whose ceiling would leave its reply too little room
-# has it raised with the effort (research, asks, the reader and the absence check,
-# to 65,536). After the 12-request probe of 2026-12-08, on the owner's go-ahead to set
-# each seat from its numbers, the asks call and the page reader are off again, as
-# they were before the plan: at xhigh each ran out of tokens with nothing written
-# (2 of 12 asks calls, 3 of 65 reader calls), while off the asks call never failed
-# from 3 to 7 December and 14,244 reader calls cost '$2.22' in all (engine/phases.py
-# run_asks, knowledge/research.py _read_chunk). Every other seat was served at its
-# level and keeps it. Sent only to a model whose catalogue entry lists reasoning
-# (routing/openrouter.py, model_can_reason).
+# It replaces the ruling of 21 November (research at medium). OpenRouter gives a
+# budget model about 95% of a call's token ceiling at xhigh, so each seat whose
+# ceiling would leave its reply too little room has it raised with the effort
+# (research, asks, the reader and the absence check, to 65,536). After the
+# 12-request probe of 2026-12-08, on the owner's go-ahead to set each seat from its
+# numbers, the asks call and the page reader are off again, as they were before the
+# plan: at xhigh each ran out of tokens with nothing written (2 of 12 asks calls, 3
+# of 65 reader calls), while off the asks call never failed from 3 to 7 December
+# and 14,244 reader calls cost '$2.22' in all (engine/phases.py run_asks,
+# knowledge/research.py _read_chunk). The absence check's words call is off again
+# too, on the owner's word the same day: in run 22 (CAL1) it spent its whole
+# 65,536-token ceiling at xhigh and wrote nothing (knowledge/absence.py
+# name_terms). Every other seat was served at its level and keeps it. Sent only to
+# a model whose catalogue entry lists reasoning (routing/openrouter.py,
+# model_can_reason).
 SEAT_EFFORT = "xhigh"
 
 
