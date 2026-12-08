@@ -21,13 +21,13 @@ RETIRED_SETTINGS = frozenset({
 })
 
 
-# The tiers a profile may pin: every tier a setting names, the six required and the six
+# The tiers a profile may pin: every tier a setting names, the six required and the eight
 # optional. Not 'independent': that one is derived from the premium and architecture tiers
 # (OpenRouterClient.independent_model), so pinning it would name a model the harness works
 # out for itself. Pin premium or architecture instead.
 PINNABLE_TIERS = (
     "triage", "engineering", "architecture", "escalation", "research", "search",
-    "ranker", "premium", "judge", "recompute", "reader", "decision", "check",
+    "ranker", "premium", "judge", "recompute", "progress", "reader", "decision", "check",
 )
 
 # The precisions OpenRouter's provider.quantizations accepts, as its routing
@@ -179,6 +179,13 @@ class Settings(BaseSettings):
     # unset means the recompute node skips — a skip is recorded,
     # never read as a pass — and the workflow runs without it.
     model_recompute: str = ""
+    # The progress tier (the owner, 2026-12-08): the model that judges whether
+    # exhaustive_deep's answer is still improving. The judge ran on the recompute
+    # tier, so naming its new model there moved the general recompute samples off
+    # their own model and onto the answer model, which the owner had not asked
+    # for: the new judge was a fix for the mathematics workflow, not for the whole
+    # harness. Optional: unset, the judge runs on the recompute tier as before.
+    model_progress: str = ""
     # The reader tier (owner's ruling, 2026-11-20): small, fast models read the
     # long pages a lookup fetched, many at once, one call a stretch of the page,
     # and copy back the words that bear on the question. Optional like the
@@ -585,6 +592,13 @@ class Settings(BaseSettings):
             raise ValueError(f"Recompute model ID must contain '/' (got '{v}')")
         return v
 
+    @field_validator("model_progress")
+    @classmethod
+    def validate_progress_model(cls, v: str) -> str:
+        if v and "/" not in v:
+            raise ValueError(f"Progress model ID must contain '/' (got '{v}')")
+        return v
+
     @field_validator("model_decision")
     @classmethod
     def validate_decision_model(cls, v: str) -> str:
@@ -707,6 +721,8 @@ _OPTIONAL_TIERS = {
                    "falls back to the engineering tier when unset",
     "model_recompute": "blind recompute samples for the recompute vote "
                        "— the node skips when unset",
+    "model_progress": "judges whether exhaustive_deep's answer is still improving "
+                      "— the recompute tier judges when unset",
     "model_reader": "fast readers of a lookup's long pages, in parallel, copying "
                     "back the words that bear on the question — off when unset",
     "model_check": "writes a program that tests a mathematics answer's claims, run "

@@ -127,6 +127,35 @@ class TestReasoningIsRequiredWhereItIsSent:
         assert "temperature" in policy_parameters("search", "vendor/s")
 
 
+class TestTemperatureIsRequiredOnlyWhereItIsSent:
+    """The client sends no temperature to a model the catalogue lists without it
+    (routing/openrouter.py, model_takes_temperature), so no endpoint of that model must
+    take it. On 2026-12-08 every endpoint of the recompute tier's model lacked it and
+    preflight failed the seat, rightly, while the client still sent it."""
+
+    def test_a_model_the_catalogue_lists_without_temperature_is_not_asked_for_it(self, policy):
+        """Break-proof: keep temperature in policy_parameters whatever the catalogue
+        says and this fails."""
+        assert "temperature" not in policy_parameters(
+            "recompute", "vendor/no-temperature", temperatures={"vendor/no-temperature": False})
+        assert "temperature" in policy_parameters(
+            "recompute", "vendor/tempered", temperatures={"vendor/tempered": True})
+        assert "temperature" in policy_parameters("recompute", "vendor/unlisted", temperatures={})
+
+    def test_its_endpoints_then_serve_the_seat(self, policy):
+        policy.setattr(settings, "openrouter_require_parameters", True)
+        targets = {"recompute": ("vendor/no-temperature", ["maker"])}
+        listings = {"vendor/no-temperature": [
+            _endpoint("maker", None, ["response_format", "max_tokens", "reasoning"])]}
+        served = {f.subject: f for f in check_policy(
+            targets, listings, temperatures={"vendor/no-temperature": False})}
+        assert served["policy recompute"].ok, served["policy recompute"].detail
+        # Without the catalogue's word the call would send it, and the seat has none.
+        refused = {f.subject: f for f in check_policy(targets, listings)}
+        assert not refused["policy recompute"].ok
+        assert "does not list temperature" in refused["policy recompute"].detail
+
+
 class TestTheClosingLineNamesTheLastRule:
     def test_the_floor_then_the_parameters_remove_everything(self, policy):
         """Break-proof: have _closing pass whatever the rules say and this fails."""
@@ -191,6 +220,65 @@ class TestRunReadsEverySeat:
         triage = next(f for f in findings if f.subject == "policy triage")
         assert triage.ok and triage.detail.startswith("1 of 1")
 
+    async def test_the_catalogue_says_which_models_take_temperature(self, policy):
+        """Break-proof: stop reading temperature from the catalogue in run() and this fails."""
+        policy.setattr(settings, "openrouter_require_parameters", True)
+        triage_model = OpenRouterClient(api_key="x").get_model("triage")
+        no_temperature = ["response_format", "max_tokens", "reasoning"]
+
+        async def fake_fetch(path: str) -> dict:
+            if path == "/models":
+                return {"data": [{"id": triage_model, "supported_parameters": no_temperature}]}
+            return {"data": {"endpoints": [_endpoint("alpha/fp8", "fp8", no_temperature)]}}
+
+        policy.setattr(preflight, "_fetch", fake_fetch)
+        findings = await preflight.run()
+        triage = next(f for f in findings if f.subject == "policy triage")
+        assert triage.ok, triage.detail
+
+
+class TestTheProgressJudgeIsASeatOfItsOwn:
+    """The owner, 2026-12-08: the judge's own model is a fix for the mathematics
+    workflow only, so it has its own tier, read like any other seat."""
+
+    def test_with_its_own_model_it_is_read_under_its_own_name(self, policy):
+        """Break-proof: leave progress out of _call_targets and this fails."""
+        from autornd.routing.openrouter import provider_order_for
+
+        policy.setitem(OpenRouterClient.FUNCTION_MODELS, "progress", "vendor/progress-tier")
+        policy.setattr(settings, "openrouter_provider_order", "progress:maker/fp8")
+        targets = preflight._call_targets()
+        assert targets["progress"] == ("vendor/progress-tier", provider_order_for("progress"))
+        assert provider_order_for("progress")
+        model, note = preflight._pin_target("progress", {"progress": "vendor/progress-tier"})
+        assert model == "vendor/progress-tier" and note == ""
+
+    def test_unset_it_is_no_seat_and_a_pin_for_it_is_read_by_no_call(self, policy):
+        """The judge then calls the recompute tier, which reads 'recompute:' entries."""
+        assert "progress" not in preflight._call_targets()
+        model, note = preflight._pin_target("progress", {"recompute": "vendor/r"})
+        assert model is None and "MODEL_PROGRESS is unset" in note
+
+    def test_the_setting_reaches_the_tier_map(self, policy):
+        """Break-proof: leave progress out of rebuild_function_models and this fails."""
+        from autornd.routing.openrouter import rebuild_function_models
+
+        policy.setattr(OpenRouterClient, "FUNCTION_MODELS", dict(OpenRouterClient.FUNCTION_MODELS))
+        policy.setattr(settings, "model_progress", "vendor/progress-tier")
+        rebuild_function_models()
+        client = OpenRouterClient(api_key="x")
+        assert client.progress_model() == "vendor/progress-tier"
+        assert client.progress_function() == "progress"
+
+    def test_the_setting_is_optional_and_needs_a_vendor(self):
+        from pydantic import ValidationError
+
+        from autornd.config import _OPTIONAL_TIERS, PINNABLE_TIERS, Settings
+        assert "model_progress" in _OPTIONAL_TIERS and "progress" in PINNABLE_TIERS
+        assert Settings.model_fields["model_progress"].default == ""
+        with pytest.raises(ValidationError):
+            Settings(model_progress="no-vendor")
+
 
 @pytest.mark.asyncio
 class TestTheReasoningListMatchesWhatIsSent:
@@ -213,6 +301,7 @@ class TestTheReasoningListMatchesWhatIsSent:
             "architecture": {"ready": True, "plan": "p", "blockers": [], "success_criteria": ["c"]},
             "recompute": {"results": [], "progress": True, "fixed": [], "unchanged": [],
                           "verdict": "held", "problems": []},
+            "progress": {"progress": True, "fixed": [], "unchanged": []},
             "check": {"verdict": "held", "problems": []},
         }
         answer = {"reasoning": "r", "done": True, "green": True, "red_cause": None,
@@ -245,6 +334,9 @@ class TestTheReasoningListMatchesWhatIsSent:
         await phases.run_recompute(client, "r", asks=[{"number": 1, "quote": "q", "kind": "value"}],
                                    samples=1)
         round_ = {"iteration": 1, "summary": "s", "problems": []}
+        await progress.judge_progress(client, "r", round_, {**round_, "iteration": 2})
+        # The judge on a tier of its own (the owner, 2026-12-08), as well as on recompute.
+        monkeypatch.setitem(OpenRouterClient.FUNCTION_MODELS, "progress", "vendor/progress")
         await progress.judge_progress(client, "r", round_, {**round_, "iteration": 2})
         await phases.run_implement(client, "r", plan, [lead("engineering")], iteration=1)
         await phases.run_implement(client, "r", plan, [lead("premium")], iteration=1)

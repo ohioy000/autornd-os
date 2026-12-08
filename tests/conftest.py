@@ -68,6 +68,7 @@ PLACEHOLDERS: dict[str, str] = {
     "MODEL_PREMIUM": "",
     "MODEL_JUDGE": "",
     "MODEL_RECOMPUTE": "",
+    "MODEL_PROGRESS": "",
     "MODEL_READER": "",
     "MODEL_DECISION": "",
     "MODEL_CHECK": "",

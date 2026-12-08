@@ -79,9 +79,11 @@ def _problems(items: list[str]) -> str:
 
 
 async def judge_progress(client, request: str, before: dict, after: dict) -> tuple[dict, list]:
-    """Ask the recompute tier whether the later round improved on the earlier one."""
+    """Ask the progress tier, or the recompute tier when that is unset, whether the
+    later round improved on the earlier one (the owner, 2026-12-08: the judge's own
+    model is a fix for this workflow, and the general recompute samples keep theirs)."""
     data, response = await client.chat_json(
-        function="recompute",
+        function=client.progress_function(),
         system_prompt="You judge whether a mathematical answer is improving. Reply with JSON only.",
         user_message=PROGRESS_PROMPT.format(
             request=request, before=before["iteration"], after=after["iteration"],

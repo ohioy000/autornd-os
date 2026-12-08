@@ -1352,7 +1352,8 @@ class PhaseRunner:
         Ends the loop when the answer is truly green: the review held and the
         answer says it is done and green. Ends it when no review ran, since
         there is nothing to revise against. From the second round on, asks an
-        outside model on the recompute tier whether the answer is improving,
+        outside model on the progress tier, or the recompute tier when that is
+        unset (the owner, 2026-12-08), whether the answer is improving,
         and ends the loop when it says no and names nothing fixed. Otherwise
         the loop goes on, and the premium limit bounds it."""
         from autornd.engine.progress import judge_progress, not_finished_cause
@@ -1380,8 +1381,9 @@ class PhaseRunner:
                        "problems": list(check.claims or [])})
         if len(rounds) < 2:
             return ProgressVerdict(reason="the first round; nothing to compare yet"), []
-        if self.client.recompute_model() is None:
-            return ProgressVerdict(reason="no model on the recompute tier to judge progress"), []
+        if self.client.progress_model() is None and self.client.recompute_model() is None:
+            return ProgressVerdict(
+                reason="no model on the progress or recompute tier to judge progress"), []
         judged, responses = await judge_progress(
             self.client, state.request, rounds[-2], rounds[-1])
         stop = not judged["progress"] and not judged["fixed"]
