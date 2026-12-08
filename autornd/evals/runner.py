@@ -252,6 +252,9 @@ class ResultsLog:
             "rejections_by_tier": run.rejections_by_tier,
             "rejections_by_provider": run.rejections_by_provider,
             "provider_failures": run.provider_failures,
+            "reasoning_tokens_by_tier": run.reasoning_tokens_by_tier,
+            "no_reasoning_by_provider": run.no_reasoning_by_provider,
+            "lost_to_empty": run.lost_to_empty,
             "spend_guard_blind": run.spend_guard_blind,
             # Ruling D45 (5): the worst case kept from calls that failed after
             # dispatch, and those calls with their kind. What a run is on the
@@ -543,6 +546,13 @@ class ScenarioRun:
     # it; providers_by_tier already carries the serving, this carries the
     # failure.
     provider_failures: list[dict[str, Any]] = field(default_factory=list)
+    # The serving plan of 2026-12-08: reasoning tokens per tier, beside
+    # tokens_by_tier; the calls that asked for reasoning and got a reply
+    # reporting none, by provider (NO_REASONING, counted and never acted on);
+    # and the calls whose retries ran out on an empty object, whose step was lost.
+    reasoning_tokens_by_tier: dict[str, int] = field(default_factory=dict)
+    no_reasoning_by_provider: dict[str, int] = field(default_factory=dict)
+    lost_to_empty: list[dict[str, Any]] = field(default_factory=list)
     # Ruling D37 (owner-supplied, recorded by the advisor, 2026-09-30): the
     # re-grounding block. rounds is 0 or 1 (once is ruled); blockers_first_
     # pass names what the first plan could not answer; novel/asked/findings
@@ -1075,6 +1085,9 @@ async def run_scenario(
         rejections_by_tier=dict(runner.client.rejections_by_function),
         rejections_by_provider=dict(runner.client.rejections_by_provider),
         provider_failures=list(getattr(client, "provider_failures", []) or []),
+        reasoning_tokens_by_tier=dict(getattr(client, "reasoning_tokens_by_function", {}) or {}),
+        no_reasoning_by_provider=dict(getattr(client, "no_reasoning_by_provider", {}) or {}),
+        lost_to_empty=list(getattr(client, "lost_to_empty", []) or []),
         spend_guard_blind=list(getattr(client, "spend_guard_blind", []) or []),
         unreconciled_liability=float(
             getattr(client, "unreconciled_liability", 0.0) or 0.0),

@@ -2,7 +2,7 @@
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-3047%20passing-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-3147%20passing-brightgreen.svg)](#testing)
 
 **A harness that lets low-cost models answer precise expert questions, shows what each answer rested on, and says honestly what it checked.**
 
@@ -171,6 +171,8 @@ Which model sits in each seat matters as much as the code around it. The harness
 **Check before you pay.** `python -m autornd.preflight` reads the provider's public catalogue. For each tier and each pin it says whether the model exists, whether the provider you pinned serves it, and whether that provider's endpoint accepts what the harness sends: a typed reply and a token ceiling. It bills nothing. Run it after every change to `.env`.
 
 **Pin the serving as well as the model.** One model id can be served by several providers, at different precision, and they differ in the length of their replies, their price and their answers. `OPENROUTER_PROVIDER_ORDER` pins a provider for each tier. With fallbacks off, a pin that names a provider which does not serve the model fails with a 404 and does not fall back quietly. [`.env.example`](.env.example) explains the form.
+
+**Set rules for every serving.** Six settings, all empty by default, put the same rules on every call. `OPENROUTER_QUANTIZATIONS` lists the precisions a call may be served at, and `OPENROUTER_QUANTIZATIONS_SKIP` names the tiers left out of that rule, for a model only its maker serves. `OPENROUTER_REQUIRE_PARAMETERS` allows only providers that take every parameter the call sends, reasoning included. `OPENROUTER_DATA_COLLECTION=deny` refuses providers that keep or train on the data, and `OPENROUTER_ZDR` asks for zero data retention on the tiers it names, or `all`. `OPENROUTER_POLICY_EXEMPT` names models taken out of the data rules and the provider order while they are under test, and the server warns about each one at every start. While all six are empty, every request is exactly what it was without them. Preflight ends each tier with how many endpoints pass the rules, or which rule removed the last one, and `GET /api/health` names the rules in force. [`.env.example`](.env.example) explains each setting.
 
 **Keep the check independent.** A model should not be the only check on its own answer. The judge, premium and architecture tiers exist so that a second opinion can come from a different model, and the independent pass is derived from the models you set.
 

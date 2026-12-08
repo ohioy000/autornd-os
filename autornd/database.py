@@ -134,6 +134,25 @@ def _index_the_lookup_columns(conn) -> None:
                     f"CREATE INDEX IF NOT EXISTS ix_{table}_{column} ON {table} ({column})"))
 
 
+@migration(3)
+def _add_the_call_record(conn) -> None:
+    """The call record (the serving plan of 2026-12-08): one row per attempt of every model call.
+
+    create_all makes the table on a database that lacks it before this step runs, so
+    on most databases there is nothing to do; the step makes sure of the table and its
+    index all the same, and IF NOT EXISTS keeps it safe on a database that has them.
+    Additive only: no existing row is read or changed.
+    """
+    from sqlalchemy import text
+
+    from autornd.models.workflow import CallRecord
+
+    CallRecord.__table__.create(conn, checkfirst=True)
+    conn.execute(text(
+        "CREATE INDEX IF NOT EXISTS ix_call_records_workflow_id "
+        "ON call_records (workflow_id)"))
+
+
 def _migrate(conn) -> None:
     """Bring the database to the newest numbered migration and stamp it."""
     newest = max(MIGRATIONS)

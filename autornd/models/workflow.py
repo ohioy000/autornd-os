@@ -80,3 +80,39 @@ class PhaseResult(Base):
     )
 
     workflow: Mapped[Workflow] = relationship(back_populates="phases")
+
+
+class CallRecord(Base):
+    """One attempt of one model call, as the provider answered it (migration 3).
+
+    The serving plan of 2026-12-08: a quarter of December's spend sat on no phase
+    row, because a phase row holds the phase's verdict and the calls that wrote it,
+    and the research, ranker, search and reader calls and every failed attempt had
+    none. Here every attempt of every call has a row: the node it was made for, the
+    tier, the model and provider that answered, its tokens with the reasoning
+    tokens apart, why it stopped, the attempt it was, its cost, the reasoning it
+    asked for, and what it came to (ok, empty, empty_object, parse_failure,
+    schema_rejection, or failed with the kind of failure). Rows are written as the
+    run goes, with each node, and the rest at the run's end.
+    """
+
+    __tablename__ = "call_records"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workflow_id: Mapped[int] = mapped_column(ForeignKey("workflows.id"), nullable=False,
+                                             index=True)
+    phase: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    tier: Mapped[str] = mapped_column(String(50), nullable=False)
+    model: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    provider: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    reasoning_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    finish_reason: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    attempt: Mapped[int] = mapped_column(Integer, default=1)
+    cost: Mapped[float] = mapped_column(Float, default=0.0)
+    effort: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    outcome: Mapped[str] = mapped_column(String(100), default="ok")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.now(timezone.utc)
+    )

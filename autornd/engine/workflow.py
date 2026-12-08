@@ -24,7 +24,7 @@ from autornd.models.verdicts import (
     Domain, EscalationVerdict, ImplementVerdict, PlanVerdict,
     ReviewVerdict, TriageVerdict, ValidateVerdict,
 )
-from autornd.models.workflow import PhaseResult, Workflow, WorkflowStatus
+from autornd.models.workflow import CallRecord, PhaseResult, Workflow, WorkflowStatus
 from autornd.routing.openrouter import ModelResponse, OpenRouterClient
 from autornd.specialists.registry import get_specialists
 
@@ -388,6 +388,7 @@ class WorkflowEngine:
                 p for p in (f"{type(exc).__name__}: {exc}",
                             self._lost_note()) if p)[:2000]
             workflow.updated_at = datetime.now(timezone.utc)
+            self._add_call_records(workflow.id)
             await self.session.commit()
             self._remember(request, workflow, getattr(executor, "state", None))
             return workflow
@@ -404,6 +405,7 @@ class WorkflowEngine:
         workflow.total_cost = self.client.spend
         workflow.unreconciled_liability = self.client.unreconciled_liability
         workflow.updated_at = datetime.now(timezone.utc)
+        self._add_call_records(workflow.id)
         await self.session.commit()
 
         self._remember(request, workflow, state)
@@ -433,6 +435,7 @@ class WorkflowEngine:
             workflow.error = "; ".join(
                 p for p in (self.CANCELLED, self._lost_note()) if p)[:2000]
             workflow.updated_at = datetime.now(timezone.utc)
+            self._add_call_records(workflow.id)
             await self.session.commit()
             self._remember(request, workflow, getattr(executor, "state", None))
         except Exception:
@@ -514,6 +517,7 @@ class WorkflowEngine:
             status = self._NODE_STATUS.get(item["node_id"])
             if status is not None and workflow.status not in _TERMINAL:
                 workflow.status = status
+            self._add_call_records(workflow_id)
             # One transaction of its own: a poll sees this node before the
             # next one starts, and a crash keeps it.
             await self.session.commit()
@@ -541,6 +545,18 @@ class WorkflowEngine:
                 logger.exception(
                     "Rollback after a failed progress write also failed "
                     "for workflow %s", workflow_id)
+
+    def _add_call_records(self, workflow_id: int) -> None:
+        """Add the call record's rows made since the last write (the serving plan of
+        2026-12-08, migration 3): every attempt of every call, the research, ranker,
+        search and reader calls and every failed attempt included. Written with each
+        node and at the end of the run, in the transaction that writes the rest, so
+        a failed write loses its rows with the node it carried (Ruling D48)."""
+        take = getattr(self.client, "take_call_records", None)
+        if take is None:
+            return
+        for row in take():
+            self.session.add(CallRecord(workflow_id=workflow_id, **row))
 
     def _lost_note(self) -> str:
         if not self._lost_progress:

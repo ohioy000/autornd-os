@@ -295,13 +295,15 @@ class TestNamingTheWords:
         for left_out in ("list the steps in order", "answer in a table", "stay under the stated limit"):
             assert left_out not in message
 
-    async def test_the_call_is_made_with_thinking_off(self):
+    async def test_the_call_asks_for_xhigh_with_its_ceiling_raised(self):
         """The cheapest tier is a reasoning model: at its default it spent all 2000 tokens thinking and
-        returned no text on every request probed on 2026-11-23, so no proof was ever made. With thinking
-        off the same requests came back in under 80 tokens. Medium effort and a bigger budget did not help."""
+        returned no text on every request probed on 2026-11-23, so no proof was ever made, and thinking was
+        turned off. Owner's ruling of 2026-12-08 (the serving plan): xhigh, with the ceiling raised with
+        it. This test pinned thinking off and is corrected for the ruling."""
         client, calls = double({"terms": []})
         await name_terms(client, "r", ASKS)
-        assert calls[0]["reasoning"] == {"enabled": False}
+        assert calls[0]["reasoning"] == {"effort": "xhigh"}
+        assert calls[0]["max_tokens"] == 65536
 
     async def test_no_provable_ask_is_no_call_and_no_cost(self):
         client, calls = double({"terms": []})

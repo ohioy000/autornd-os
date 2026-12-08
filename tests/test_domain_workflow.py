@@ -156,7 +156,8 @@ class TestTheMathematicsWorkflow:
                 continue
             if a.id == "context":
                 # Owner's ruling of 2026-12-07: its readers escape formulas.
-                assert a.args == {**b.args, "escape_formulas": True}
+                # Owner's ruling of 2026-12-08 (the serving plan): no readers.
+                assert a.args == {**b.args, "escape_formulas": True, "readers": False}
                 continue
             if a.id == "blocked_check":
                 # Owner's ruling of 2026-12-06: strict ask numbers.

@@ -39,7 +39,7 @@ import unicodedata
 from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 
-from autornd.config import settings
+from autornd.config import SEAT_EFFORT, settings
 from autornd.knowledge.absence import Proof, name_terms, other_part, prove, render_proofs
 from autornd.knowledge.fetch import Source, fetch_source
 from autornd.knowledge.store import ingest_text, retrieve
@@ -267,7 +267,13 @@ READER_CHUNK_CHARS = 6000
 READER_CHUNKS = 6
 READER_PASSAGES = 3
 READER_CONCURRENCY = 8
-READER_MAX_TOKENS = 1200
+# A reader call's ceiling. 1,200 while its reasoning was off; with reasoning on
+# (the measured call of 2026-11-20, below) the model reasoned through all 1,200
+# and sent no reply. Owner's ruling of 2026-12-08 (the serving plan): reasoning at
+# xhigh, which can spend about 95% of the ceiling, so the ceiling is raised with
+# it, to the 65,536 the plan gives the research tier and the asks call. Billed
+# only when used.
+READER_MAX_TOKENS = 65536
 # The shortest pointer looked for on a page. Shorter ones ("the limit") are
 # on most pages and tell nothing; the same floor as a quote's.
 MIN_POINTER_CHARS = MIN_QUOTE_CHARS
@@ -789,6 +795,14 @@ READER_ESCAPE_RULE = (
 escape_formulas: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "escape_formulas", default=False)
 
+# Owner's ruling of 2026-12-08 (the serving plan): the page reader is off in the
+# two mathematics workflows and stays on for the general harness, where it serves
+# lookup answers. A context node with readers: false clears this for its own
+# lookup, so the lookup makes no reader call even with MODEL_READER set; the
+# adapter sets it back after the node, so no other node's lookup is changed.
+readers_on: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "readers_on", default=True)
+
 
 async def _read_chunk(client, question: str, chunk: str) -> list[str]:
     """One call of the reader model: the passages it copied from one stretch.
@@ -809,10 +823,12 @@ async def _read_chunk(client, question: str, chunk: str) -> list[str]:
             max_tokens=READER_MAX_TOKENS,
             # Measured live 2026-11-20 on the first beta call: the reader
             # model reasoned through all 1,200 tokens of its budget and sent
-            # no reply (finish "length"). Copying needs no reasoning. Off, the
-            # same call used 23 output tokens, not 118, at about a quarter of
-            # the cost.
-            reasoning={"enabled": False},
+            # no reply (finish "length"). Off, the same call used 23 output
+            # tokens, not 118, at about a quarter of the cost, and it stayed
+            # off until the owner's ruling of 2026-12-08 (the serving plan):
+            # xhigh, with the ceiling raised with it (READER_MAX_TOKENS). In
+            # the two mathematics workflows the reader is not called at all.
+            reasoning={"effort": SEAT_EFFORT},
         )
         data = extract_json((response.content or "").strip())
     except BudgetExceeded:
@@ -887,7 +903,8 @@ async def _read_documents(near: dict[str, str], terms: set[str],
     quotes: list[Quote] = []
     documents: list[dict] = []
     read_by_reader: dict[str, dict] = {}
-    if client is not None and tier_model("reader", settings.model_reader):
+    if (client is not None and readers_on.get()
+            and tier_model("reader", settings.model_reader)):
         read_by_reader = await _read_with_readers(
             client, question,
             {u: pg.text for u, pg in zip(urls, pages) if pg.fetched}, terms)

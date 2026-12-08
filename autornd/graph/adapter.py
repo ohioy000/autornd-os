@@ -319,11 +319,28 @@ class PhaseRunner:
             )
         if node.prompt == "implement":
             self._implement_nodes.add(node.id)
-        verdict, responses = await handler(node, state)
+        # The serving plan of 2026-12-08: every call this node makes is put
+        # against it in the call record (routing/openrouter.py, call_phase).
+        from autornd.routing.openrouter import call_phase
+        phase = call_phase.set(node.id)
+        try:
+            verdict, responses = await handler(node, state)
+        finally:
+            call_phase.reset(phase)
         self._record(node, verdict, responses, state)
         return verdict
 
     async def run_check(self, node: Node, state: ExecutionState) -> Result:
+        # As run_ai: the context node's research, search, ranker and reader calls,
+        # and every other check's, are put against the node in the call record.
+        from autornd.routing.openrouter import call_phase
+        phase = call_phase.set(node.id)
+        try:
+            return await self._run_check(node, state)
+        finally:
+            call_phase.reset(phase)
+
+    async def _run_check(self, node: Node, state: ExecutionState) -> Result:
         if node.check == "build_context":
             return await self._build_context(state, node)
         if node.check == "verify_grounding":
@@ -368,8 +385,12 @@ class PhaseRunner:
         # tells its page readers to escape the backslashes of the formulas they
         # copy (knowledge/research.py, READER_ESCAPE_RULE); reset after, so no
         # other node's lookup is told.
-        from autornd.knowledge.research import escape_formulas
+        from autornd.knowledge.research import escape_formulas, readers_on
         escaping = escape_formulas.set(bool(node.args.get("escape_formulas")))
+        # Owner's ruling of 2026-12-08 (the serving plan): a context node with
+        # readers: false makes no page-reader call in its lookup
+        # (knowledge/research.py, readers_on); set back after, as above.
+        reading = readers_on.set(bool(node.args.get("readers", True)))
         try:
             async with self._switching("grounding", state):
                 self.context = await build_phase_context(
@@ -380,6 +401,7 @@ class PhaseRunner:
                     asks=asks,
                 )
         finally:
+            readers_on.reset(reading)
             escape_formulas.reset(escaping)
         self.deferred_gaps = deferred
         self._record_sources("grounding", lookup.get("sources") or [], state)

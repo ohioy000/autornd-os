@@ -89,6 +89,15 @@ CALL_FUNCTIONS = ("triage", "engineering", "architecture", "escalation",
 # does: evidence comes before strictness, as it comes before leniency.
 INFORMATIONAL_PARAMETERS = frozenset({"temperature"})
 
+# The functions whose calls send a reasoning option (owner's ruling of 2026-12-08,
+# the serving plan: xhigh on every seat but the judge, at max, and the premium
+# answer, at high; config.SEAT_EFFORT). With OPENROUTER_REQUIRE_PARAMETERS on, an
+# endpoint must list reasoning to serve them. A hand list, guarded:
+# tests/test_preflight_policy.py drives each seat's real call and fails if a
+# function sends reasoning and is not listed here, or is listed and sends none.
+REASONING_FUNCTIONS = ("triage", "research", "architecture", "engineering",
+                       "premium", "recompute", "check", "reader")
+
 
 def required_parameters(function: str) -> tuple[str, ...]:
     """What an endpoint must list to pass: the sent set less the
@@ -103,11 +112,12 @@ def sent_parameters(function: str) -> tuple[str, ...]:
     (its listwise fallback is best-effort and never fails a run)."""
     if function in ("search", "reader"):
         # The reader's call is a plain chat too. It also sends `reasoning`
-        # ({"enabled": false}, research.py), which is NOT listed here: whether to
-        # refuse an endpoint that does not list it is a ruling the owner has not
-        # made, and nothing about the reader was checked before it entered
-        # preflight (docs/reviews/2026-11-21-per-profile-pins-and-tuned-prompts.md,
-        # questions recorded). tests/test_profile_pin_coverage.py names the gap.
+        # (xhigh since the serving plan of 2026-12-08, research.py), which is NOT
+        # listed here: this pin check does not refuse an endpoint for it, a ruling
+        # the owner has not made (docs/reviews/2026-11-21-per-profile-pins-and-
+        # tuned-prompts.md, questions recorded; tests/test_profile_pin_coverage.py
+        # names the gap). With OPENROUTER_REQUIRE_PARAMETERS on, the policy check
+        # requires it (REASONING_FUNCTIONS, check_policy), as OpenRouter then does.
         return CHAT_PARAMETERS
     if function in ("ranker", "decision"):
         # The decisions route takes a state and questions, no chat parameters.
@@ -607,6 +617,151 @@ def check_parameters(targets: dict[str, tuple[str, list[str]]],
     return out
 
 
+def policy_parameters(function: str, model: str,
+                      reasons: dict[str, bool] | None = None) -> tuple[str, ...]:
+    """What an endpoint must list to serve a call while require_parameters is on.
+
+    Every parameter the call sends, temperature included, since OpenRouter then
+    filters on all of them; and reasoning where the call sends it, unless the
+    catalogue lists the model without it, in which case the client sends none
+    (routing/openrouter.py, model_can_reason).
+    """
+    sent = list(sent_parameters(function))
+    listed = (reasons or {}).get(model, (reasons or {}).get(_base_model(model), True))
+    if function in REASONING_FUNCTIONS and listed:
+        sent.append("reasoning")
+    return tuple(sent)
+
+
+def _quantization(endpoint: dict) -> str:
+    """An endpoint's precision as the listing gives it; none given is unknown."""
+    return str(endpoint.get("quantization") or "unknown").strip().lower()
+
+
+def _tag(endpoint: dict) -> str:
+    return str(endpoint.get("tag") or endpoint.get("provider_name") or "an untagged endpoint")
+
+
+def _policy_rules(function: str, model: str, preferences: dict,
+                  reasons: dict[str, bool] | None) -> list[tuple[str, str, object]]:
+    """The rules of the policy a call is sent with, in the order they are read:
+    (a short name, the rule in full, why it removes an endpoint or None)."""
+    rules: list[tuple[str, str, object]] = []
+    floor = preferences.get("quantizations")
+    if floor:
+        allowed = set(floor)
+
+        def below(endpoint: dict, allowed=allowed) -> str | None:
+            quantization = _quantization(endpoint)
+            return None if quantization in allowed else f"{_tag(endpoint)} is {quantization}"
+
+        rules.append(("the floor", f"the precision floor ({', '.join(floor)})", below))
+    if preferences.get("require_parameters"):
+        needed = policy_parameters(function, model, reasons)
+
+        def lacking(endpoint: dict, needed=needed) -> str | None:
+            if "supported_parameters" not in endpoint:
+                return f"{_tag(endpoint)} lists no parameters"
+            missing = sorted(set(needed) - set(endpoint.get("supported_parameters") or []))
+            return f"{_tag(endpoint)} does not list {', '.join(missing)}" if missing else None
+
+        if needed:
+            rules.append(("require_parameters",
+                          f"require_parameters ({', '.join(needed)})", lacking))
+    return rules
+
+
+def _apply(candidates: list[dict], rules: list[tuple[str, str, object]]
+           ) -> tuple[list[dict], list[str], str | None]:
+    """The rules in order: what survives them all, why each removed endpoint went,
+    and the rule in full that removed the last one (None while one survives)."""
+    remaining = list(candidates)
+    removed: list[str] = []
+    for short, full, why in rules:
+        verdicts = [why(e) for e in remaining]
+        removed += [f"{short}: {v}" for v in verdicts if v is not None]
+        remaining = [e for e, v in zip(remaining, verdicts) if v is None]
+        if not remaining:
+            return [], removed, full
+    return remaining, removed, None
+
+
+def _closing(subject: str, model: str, candidates: list[dict],
+             rules: list[tuple[str, str, object]]) -> Finding:
+    """The seat's one closing line: how many endpoints qualify, or which rule
+    removed the last one."""
+    if not candidates:
+        return Finding(False, subject, f"no endpoint of {model} qualifies — the order selects none")
+    left, removed, last = _apply(candidates, rules)
+    gone = f"; removed: {'; '.join(removed)}" if removed else ""
+    if last:
+        return Finding(False, subject, (
+            f"no endpoint of {model} qualifies — {last} removed the last{gone}"))
+    tags = ", ".join(f"{_tag(e)} ({_quantization(e)})" for e in left)
+    return Finding(True, subject, (
+        f"{len(left)} of {len(candidates)} endpoints of {model} qualify: {tags}{gone}"))
+
+
+def check_policy(targets: dict[str, tuple[str, list[str]]],
+                 listings: dict[str, list[dict]],
+                 reasons: dict[str, bool] | None = None) -> list[Finding]:
+    """Pure: does every seat keep an endpoint under the owner's serving policy?
+
+    The serving plan of 2026-12-08 (its rollout, step 2): with fallbacks off,
+    OpenRouter answers 404 when no endpoint passes every rule, and that must never
+    happen mid-run. A seat's candidates are the endpoints its order selects when
+    the order is the allow-list (fallbacks off), else every endpoint its model has;
+    an exempt model with no pin goes unordered, as its calls do. The rules are read
+    as the call sends them (provider_preferences): the precision floor, unless the
+    tier is skipped, then require_parameters, with reasoning where the seat sends
+    it. An order entry the rules leave with nothing fails, naming the rule; each
+    seat ends with one line, how many endpoints qualify or which rule removed the
+    last. Data collection and zero retention are not in the endpoint listing, so
+    the capped probe checks them. Nothing at all when no policy is set.
+    """
+    from autornd.routing.openrouter import (exemption_warnings, policy_exempt_models,
+                                            policy_in_force, provider_fallbacks_allowed,
+                                            provider_preferences)
+    if not policy_in_force():
+        return []
+    out = [Finding(True, "policy exempt", line) for line in exemption_warnings()]
+    for label, (model, order) in targets.items():
+        function = _function_of(label)
+        preferences = provider_preferences(function, model) or {}
+        if model.lower() in policy_exempt_models() and "order" not in preferences:
+            order = []
+        subject = f"policy {label}"
+        listing = listings.get(model)
+        if listing is None:
+            listing = listings.get(_base_model(model))
+        if listing is None:
+            out.append(Finding(False, subject, (
+                f"blind — no endpoint listing for {model}, so whether any "
+                f"endpoint passes the policy is unknown")))
+            continue
+        rules = _policy_rules(function, model, preferences, reasons)
+        if order and not provider_fallbacks_allowed():
+            candidates: list[dict] = []
+            for entry in order:
+                selected = _select(listing, entry)
+                if not selected:
+                    # Blind or empty: check_parameters reports it for a pinned seat.
+                    continue
+                _, removed, last = _apply(selected, rules)
+                if last:
+                    out.append(Finding(False, f"{subject} via {entry}", (
+                        f"{last} removes every endpoint it selects: "
+                        f"{'; '.join(removed)}")))
+                candidates += [e for e in selected if e not in candidates]
+        else:
+            candidates = list(listing)
+        out.append(_closing(subject, model, candidates, rules))
+    out.append(Finding(True, "policy data rules", (
+        "data collection and zero retention are not in the endpoint listing; "
+        "the capped probe checks them")))
+    return out
+
+
 async def run() -> list[Finding]:
     from autornd.profiles import list_profiles
     from autornd.routing.pins import pins_by_profile
@@ -623,7 +778,13 @@ async def run() -> list[Finding]:
             if target != baseline.get(function):
                 targets[f"{stem}:{function}"] = target
     pin_models = {pin.model for tiers in profile_pins.values() for pin in tiers.values()}
-    known = {m["id"] for m in (await _fetch("/models")).get("data", [])}
+    catalogue = (await _fetch("/models")).get("data", [])
+    known = {m["id"] for m in catalogue}
+    # Which models the catalogue says can reason, as the client reads it at start
+    # (routing/openrouter.py, model_can_reason): a model listed without reasoning
+    # is sent none, so no endpoint of it is asked to take it.
+    reasons = {m["id"]: "reasoning" in m["supported_parameters"] for m in catalogue
+               if isinstance(m.get("supported_parameters"), list) and m["supported_parameters"]}
     endpoints: dict[str, set[str]] = {}
     listings: dict[str, list[dict]] = {}
     # The model each pin lands on, as the client resolves it (A6): a 'judge:'
@@ -631,6 +792,11 @@ async def run() -> list[Finding]:
     named = list(pins) + (list(PIN_FUNCTIONS) if general else [])
     pinned_models = {_pin_target(n, models)[0] for n in named} - {None, ""}
     targeted = {model for model, order in targets.values() if order}
+    from autornd.routing.openrouter import policy_in_force
+    if policy_in_force():
+        # Every seat's endpoints, not only the pinned ones: under the serving policy
+        # an unpinned seat can lose every endpoint too (the serving plan, 2026-12-08).
+        targeted |= {model for model, _ in targets.values()}
     for model in pinned_models | targeted | pin_models:
         # Ask the endpoints route for every pinned model, INCLUDING ones absent
         # from /models. Measured 2026-09-22: `qwen/qwen3-reranker-8b` is not in
@@ -653,7 +819,8 @@ async def run() -> list[Finding]:
     return (check(models, pins, known, endpoints, general)
             + check_profile_pins(profile_pins, list_profiles(), known, endpoints)
             + check_parameters(targets, listings)
-            + check_temperature(targets, listings))
+            + check_temperature(targets, listings)
+            + check_policy(targets, listings, reasons))
 
 
 def main() -> int:

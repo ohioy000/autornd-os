@@ -6,13 +6,15 @@ import asyncio
 import json
 import logging
 import ssl
+from contextvars import ContextVar
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 import httpx
 from pydantic import ValidationError
 
-from autornd.config import PINNABLE_TIERS, settings
+from autornd.config import PINNABLE_TIERS, setting_list, settings
 from autornd.routing.pins import active_pin, pinned_order, pins_by_profile, tier_model
 
 logger = logging.getLogger(__name__)
@@ -95,6 +97,59 @@ _GATEWAY_TIMEOUT_BACKOFF_S = 15.0
 # that did leave was booked before the backoff).
 _RETRY_NEVER_DISPATCHED: Any = object()
 
+# The node a call is made for, set by the phase runner around each node
+# (graph/adapter.py) and read into the call record, so a research, ranker,
+# search or reader call is put against the node that made it. None outside a
+# node. A context variable, so calls made in parallel each carry their own.
+call_phase: ContextVar[str | None] = ContextVar("call_phase", default=None)
+# The attempt a chat() call is, set by chat_json around each of its attempts and
+# read into the call record. A context variable rather than an argument, so a
+# test double that replaces chat() keeps its signature.
+call_attempt: ContextVar[int] = ContextVar("call_attempt", default=1)
+
+
+def _asks_for_reasoning(reasoning: dict[str, Any] | None) -> bool:
+    """Whether a call's reasoning option asks the model to reason.
+
+    {"enabled": false} and an effort of "none" do not; an effort, a reasoning
+    budget or {"enabled": true} do. No option at all leaves it to the model's
+    default, which is not asking."""
+    if not isinstance(reasoning, dict) or reasoning.get("enabled") is False:
+        return False
+    effort = reasoning.get("effort")
+    if effort is not None:
+        return str(effort).lower() != "none"
+    return bool(reasoning.get("max_tokens")) or reasoning.get("enabled") is True
+
+
+def _effort_of(reasoning: dict[str, Any] | None) -> str | None:
+    """What a call's reasoning option asked for, as a short word for the call record."""
+    if not isinstance(reasoning, dict):
+        return None
+    if reasoning.get("enabled") is False:
+        return "off"
+    if reasoning.get("effort") is not None:
+        return str(reasoning["effort"])
+    if reasoning.get("max_tokens"):
+        return f"{reasoning['max_tokens']} tokens"
+    return "on" if reasoning.get("enabled") is True else None
+
+
+def _hollow(parsed: Any, expect_keys: tuple[str, ...]) -> bool:
+    """An empty object, or one that holds none of the keys the call asked for."""
+    if not isinstance(parsed, dict):
+        return False
+    return not parsed or bool(expect_keys) and not any(k in parsed for k in expect_keys)
+
+
+def _provider_slug(name: str) -> str:
+    """A provider's display name as the slug provider.ignore takes ("Google AI
+    Studio" is google-ai-studio, "Inference.net" is inference-net), and an order
+    entry's provider without its endpoint suffix ("deepinfra/fp8" is deepinfra)."""
+    import re
+
+    return re.sub(r"[^a-z0-9]+", "-", name.split("/", 1)[0].lower()).strip("-")
+
 
 @dataclass
 class ModelResponse:
@@ -117,6 +172,15 @@ class ModelResponse:
     # asked for them; the caller executes the tool and answers with
     # the result on the next call.
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    # The reasoning tokens the reply reports
+    # (usage.completion_tokens_details.reasoning_tokens), 0 when it reports
+    # none. The serving plan of 2026-12-08: without it no one could see that
+    # Together ignored the reasoning setting on every GLM 5.3 and step-5 call
+    # in December.
+    reasoning_tokens: int = 0
+    # This call's row in the client's call record (call_records), so chat_json
+    # can say what the attempt came to. None for a response built elsewhere.
+    record: dict[str, Any] | None = field(default=None, repr=False, compare=False)
 
 
 
@@ -170,6 +234,21 @@ def provider_order_for(function: str) -> list[str]:
     tier (an arm that names its own serving) is left to the order above. With
     no pin set nothing here changes.
     """
+    pinned = pinned_order(_serving_tier(function))
+    if pinned is not None:
+        return pinned
+    return _listed_order(function)
+
+
+def _serving_tier(function: str) -> str:
+    """The tier whose model, and so whose serving, a call with this function runs on.
+
+    One resolution for the provider order (a profile's pin) and the serving policy
+    (provider_preferences), so the two cannot drift: the independent call follows
+    premium when that has a model, else architecture; a premium role with no premium
+    model follows architecture; a tier with no model of its own and no pin follows
+    engineering. Any other name, a tier or an arm's own, is itself.
+    """
     source = function.lower()
     if source == "independent":
         source = "premium" if tier_model("premium", settings.model_premium) else "architecture"
@@ -182,10 +261,14 @@ def provider_order_for(function: str) -> list[str]:
     elif (source in PINNABLE_TIERS and source not in OpenRouterClient.FUNCTION_MODELS
           and active_pin(source) is None):
         source = "engineering"
-    pinned = pinned_order(source)
-    if pinned is not None:
-        return pinned
+    return source
 
+
+def _listed_order(function: str) -> list[str]:
+    """OPENROUTER_PROVIDER_ORDER's providers for a call: its own entry, else the general list.
+
+    Read under the call's own function name, as it always was; a profile's pin is
+    read first by provider_order_for."""
     raw = (settings.openrouter_provider_order or "").strip()
     if not raw:
         return []
@@ -208,6 +291,83 @@ def provider_order_for(function: str) -> list[str]:
     if function.lower() in per_tier:
         return per_tier[function.lower()]
     return general
+
+
+def policy_exempt_models() -> list[str]:
+    """The model ids OPENROUTER_POLICY_EXEMPT names, lower case."""
+    return setting_list(settings.openrouter_policy_exempt)
+
+
+def exemption_warnings() -> list[str]:
+    """One warning per model OPENROUTER_POLICY_EXEMPT names, said at server start and in preflight."""
+    return [
+        f"{model} is exempt from the serving policy's data rules and provider order "
+        f"(OPENROUTER_POLICY_EXEMPT): its calls may go to a provider outside the US that "
+        f"keeps or trains on the data. The precision floor and require_parameters still "
+        f"apply. Remove it from OPENROUTER_POLICY_EXEMPT when its test ends."
+        for model in policy_exempt_models()
+    ]
+
+
+def policy_in_force() -> bool:
+    """Whether any serving-policy setting is set (OPENROUTER_QUANTIZATIONS and the rest)."""
+    return bool(setting_list(settings.openrouter_quantizations)
+                or settings.openrouter_require_parameters
+                or (settings.openrouter_data_collection or "").strip()
+                or setting_list(settings.openrouter_zdr))
+
+
+def serving_policy() -> dict[str, Any]:
+    """The serving policy in force, as the settings give it, for the health report and preflight."""
+    return {
+        "quantizations": setting_list(settings.openrouter_quantizations),
+        "quantizations_skip": setting_list(settings.openrouter_quantizations_skip),
+        "require_parameters": bool(settings.openrouter_require_parameters),
+        "data_collection": (settings.openrouter_data_collection or "").strip().lower() or None,
+        "zdr": setting_list(settings.openrouter_zdr),
+        "exempt_models": policy_exempt_models(),
+        "provider_order": (settings.openrouter_provider_order or "").strip() or None,
+        "allow_fallbacks": provider_fallbacks_allowed(),
+    }
+
+
+def provider_preferences(function: str, model: str | None = None) -> dict[str, Any] | None:
+    """The whole provider object a call sends, or None when there is nothing to send.
+
+    The order and allow_fallbacks are what provider_order_for gave before. The owner's
+    serving policy of 2026-12-08 adds, from its settings: the precision floor
+    (quantizations) unless the call's tier is skipped, require_parameters, the data
+    rule (data_collection) and zero retention (zdr) where named. Every request path
+    builds its object here (chat, decide, rerank), so a rule reaches every call.
+
+    The tier is _serving_tier's, the one provider_order_for reads a pin under. A model
+    OPENROUTER_POLICY_EXEMPT names keeps the floor and require_parameters and loses the
+    data rules and OPENROUTER_PROVIDER_ORDER, the US list; a profile's pin is the owner's
+    ratified serving for that model (G-2) and stays. With none of the new settings set
+    the object is what was sent before, key for key, and None where none was sent.
+    """
+    tier = _serving_tier(function)
+    exempt = bool(model) and model.lower() in policy_exempt_models()
+    order = provider_order_for(function)
+    if exempt and pinned_order(tier) is None:
+        order = []
+    preferences: dict[str, Any] = {}
+    if order:
+        preferences["order"] = order
+        preferences["allow_fallbacks"] = provider_fallbacks_allowed()
+    floor = setting_list(settings.openrouter_quantizations)
+    if floor and tier not in setting_list(settings.openrouter_quantizations_skip):
+        preferences["quantizations"] = floor
+    if settings.openrouter_require_parameters:
+        preferences["require_parameters"] = True
+    if not exempt:
+        collection = (settings.openrouter_data_collection or "").strip().lower()
+        if collection:
+            preferences["data_collection"] = collection
+        zero_retention = setting_list(settings.openrouter_zdr)
+        if "all" in zero_retention or tier in zero_retention:
+            preferences["zdr"] = True
+    return preferences or None
 
 
 def _raise_for_status(resp, what: str) -> None:
@@ -645,6 +805,68 @@ class OpenRouterClient:
         self._in_flight: int = 0
         self.unreconciled_liability: float = 0.0
         self.failed_after_dispatch: list[dict[str, Any]] = []
+        self._init_call_record()
+
+    def _init_call_record(self) -> None:
+        """The serving plan's instruments (2026-12-08), empty.
+
+        Reasoning tokens per tier, beside tokens_by_function. NO_REASONING: a call
+        that asked for reasoning and got a reply reporting none, counted by provider
+        and by tier and never acted on (the owner decides after a week of runs
+        whether it becomes a retry). The calls whose retries ran out on an empty
+        object. And the call record itself: one row per attempt of every call, the
+        research, ranker, search and reader calls and every failed attempt
+        included, kept here until the engine writes it to call_records (migration
+        3). A quarter of December's spend sat on no phase row; every call has a row
+        now."""
+        self.reasoning_tokens_by_function: dict[str, int] = {}
+        self.no_reasoning_by_provider: dict[str, int] = {}
+        self.no_reasoning_by_function: dict[str, int] = {}
+        self.lost_to_empty: list[dict[str, Any]] = []
+        self.call_records: list[dict[str, Any]] = []
+
+    def take_call_records(self) -> list[dict[str, Any]]:
+        """The call record's rows made since the last take, for the engine to write."""
+        taken, self.call_records = self.call_records, []
+        return taken
+
+    def _record_call(self, function: str, model: str, *, provider: str | None = None,
+                     prompt_tokens: int = 0, completion_tokens: int = 0,
+                     reasoning_tokens: int = 0, finish_reason: str | None = None,
+                     attempt: int = 1, cost: float = 0.0, effort: str | None = None,
+                     outcome: str = "ok") -> dict[str, Any]:
+        row = {
+            "phase": call_phase.get(), "tier": function, "model": model,
+            "provider": provider, "prompt_tokens": int(prompt_tokens or 0),
+            "completion_tokens": int(completion_tokens or 0),
+            "reasoning_tokens": int(reasoning_tokens or 0),
+            "finish_reason": finish_reason, "attempt": attempt,
+            "cost": float(cost or 0.0), "effort": effort, "outcome": outcome,
+            "created_at": datetime.now(timezone.utc),
+        }
+        self.call_records.append(row)
+        return row
+
+    # NO_REASONING (the serving plan, 2026-12-08): a call asked for reasoning and
+    # the reply reported 0 reasoning tokens. Counted, not retried.
+    NO_REASONING = "no_reasoning"
+
+    def _note_reasoning(self, function: str, provider: str | None,
+                        reasoning: dict[str, Any] | None, reasoning_tokens: int) -> None:
+        if reasoning_tokens:
+            self.reasoning_tokens_by_function[function] = (
+                self.reasoning_tokens_by_function.get(function, 0) + reasoning_tokens)
+            return
+        if not _asks_for_reasoning(reasoning):
+            return
+        who = provider or "unknown"
+        self.no_reasoning_by_provider[who] = self.no_reasoning_by_provider.get(who, 0) + 1
+        self.no_reasoning_by_function[function] = (
+            self.no_reasoning_by_function.get(function, 0) + 1)
+        logger.warning(
+            "%s: %s asked for reasoning (%s) and the reply from %s reports 0 reasoning "
+            "tokens — the provider may have ignored the setting",
+            self.NO_REASONING, function, _effort_of(reasoning), who)
 
     def _account(self, function: str, cost: float,
                  provider: str | None = None,
@@ -822,6 +1044,7 @@ class OpenRouterClient:
         # schema rejection, and widening that counter would destroy the
         # distinction its own comment exists to preserve.
         self.provider_failures = []
+        self._init_call_record()
 
     # Retry classes. Named constants rather than string literals at the call
     # sites, because the reconciliation below subtracts one from the total and
@@ -1208,10 +1431,9 @@ class OpenRouterClient:
         client = await self._get_client()
         body: dict[str, Any] = {"model": model, "state": state,
                                 "questions": questions}
-        order = provider_order_for("decision")
-        if order:
-            body["provider"] = {"order": order,
-                                "allow_fallbacks": provider_fallbacks_allowed()}
+        preferences = provider_preferences("decision", model)
+        if preferences is not None:
+            body["provider"] = preferences
         reservation = self._guard_spend(
             "decision", model, _prompt_bytes(json.dumps(body)), max_tokens=0)
         self._in_flight += 1
@@ -1241,12 +1463,18 @@ class OpenRouterClient:
             tokens = int(usage.get("input_tokens") or 0)
             reconciled = True
             self._release(reservation)
+            self._record_call("decision", str(data.get("model") or model),
+                              provider=data.get("provider"), prompt_tokens=tokens,
+                              completion_tokens=int(usage.get("output_tokens") or 0),
+                              cost=cost)
             self._account("decision", cost, prompt_tokens=tokens,
                           reservation=reservation)
         except BaseException as exc:
             if not reconciled:
                 self._fail_call("decision", model, _failure_kind(exc),
                                 reservation)
+                self._record_call("decision", model,
+                                  outcome=f"failed: {_failure_kind(exc)}")
             raise
         return answers, ModelResponse(
             content="", model=str(data.get("model") or model),
@@ -1266,7 +1494,11 @@ class OpenRouterClient:
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str | None = None,
         reasoning: dict[str, Any] | None = None,
+        ignore_providers: list[str] | None = None,
     ) -> ModelResponse:
+        # `ignore_providers` (the serving plan of 2026-12-08): providers the
+        # request must not go to, sent as provider.ignore — chat_json's retry
+        # after a reply cut off at the ceiling. Unset, the payload is unchanged.
         # `reasoning` (2026-11-20, the reader tier's beta): OpenRouter's own
         # option, sent as given, for example {"enabled": False}. Unset, the
         # payload carries none and the provider's default decides, as before.
@@ -1286,6 +1518,10 @@ class OpenRouterClient:
         model = model or self.get_model(function)
         if function == "premium" and tier_model("premium", settings.model_premium):
             max_tokens = self.premium_reply_tokens(model, max_tokens)
+        # Reasoning only to a model that can reason (the serving plan, 2026-12-08):
+        # the catalogue says which, and the record shows what was sent.
+        if reasoning and not model_can_reason(model):
+            reasoning = None
         prompt_bytes = _prompt_bytes(system_prompt, user_message)
         # The client first, before anything is reserved, as decide() and the ranker do. Found
         # 2026-12-01 on a cold start from the README with no key: the client was asked for
@@ -1322,13 +1558,14 @@ class OpenRouterClient:
         # determine behaviour: pinning each of five providers that served one
         # tier gave 28/36, 30/36 and 33/36 on the same suite at 12x price
         # spread. Leave unset for availability; set it when a run has to be
-        # reproducible or when quality has been measured.
-        order = provider_order_for(function)
-        if order:
-            payload["provider"] = {
-                "order": order,
-                "allow_fallbacks": provider_fallbacks_allowed(),
-            }
+        # reproducible or when quality has been measured. The serving policy's
+        # rules ride in the same object (provider_preferences).
+        preferences = provider_preferences(function, model)
+        if ignore_providers:
+            preferences = dict(preferences or {})
+            preferences["ignore"] = sorted({_provider_slug(p) for p in ignore_providers})
+        if preferences is not None:
+            payload["provider"] = preferences
 
         # D45 (5): a call that fails after dispatch keeps its worst case. The
         # request left this process, so no actual cost will ever arrive to
@@ -1450,6 +1687,9 @@ class OpenRouterClient:
                 )
             prompt_tokens = usage.get("prompt_tokens") or 0
             completion_tokens = usage.get("completion_tokens") or 0
+            details = usage.get("completion_tokens_details")
+            reasoning_tokens = int((details.get("reasoning_tokens") or 0)
+                                   if isinstance(details, dict) else 0)
 
             reported = (data.get("usage") or {}).get("cost")
             if reported is not None:
@@ -1463,6 +1703,16 @@ class OpenRouterClient:
             reservation = reservation_holder[0]
             self._release(reservation)
             replied = data.get("model")
+            # Before the booking, which may raise at a ceiling: the call was made
+            # and paid either way, so it is on the record either way.
+            self._note_reasoning(function, provider, reasoning, reasoning_tokens)
+            row = self._record_call(
+                function, replied if isinstance(replied, str) else model,
+                provider=provider, prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens, reasoning_tokens=reasoning_tokens,
+                finish_reason=finish_reason, attempt=call_attempt.get(), cost=cost,
+                effort=_effort_of(reasoning),
+                outcome="ok" if content.strip() or tool_calls else "empty")
             self._account(function, cost, provider,
                           prompt_tokens=prompt_tokens,
                           completion_tokens=completion_tokens,
@@ -1484,6 +1734,9 @@ class OpenRouterClient:
                 if held is not _RETRY_NEVER_DISPATCHED:
                     self._fail_call(function, model, _failure_kind(exc),
                                     held)
+                    self._record_call(function, model, attempt=call_attempt.get(),
+                                      effort=_effort_of(reasoning),
+                                      outcome=f"failed: {_failure_kind(exc)}")
             raise
 
         return ModelResponse(
@@ -1496,6 +1749,8 @@ class OpenRouterClient:
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             cost=cost,
+            reasoning_tokens=reasoning_tokens,
+            record=row,
         )
 
     async def rerank(
@@ -1515,15 +1770,29 @@ class OpenRouterClient:
         reservation = self._guard_spend(
             "ranker", model,
             _prompt_bytes(query, *documents), max_tokens=0)
+        # The serving policy reaches the ranker too (owner's rulings of
+        # 2026-12-08): this post sent no provider object at all, which is why the
+        # ranker went to Fireworks and PrimeIntellect unasked in December. It is
+        # sent only while a policy setting is in force, so with none set the body
+        # is the one sent before, provider order or not. Whether /rerank accepts
+        # a provider object is not documented; the plan's first capped probe
+        # settles it, and its remedy if refused is to leave the ranker in
+        # OPENROUTER_QUANTIZATIONS_SKIP, which here sends no object at all.
+        body: dict[str, Any] = {
+            "model": model,
+            "query": query,
+            "documents": documents,
+            "top_n": top_n,
+        }
+        if (policy_in_force()
+                and "ranker" not in setting_list(settings.openrouter_quantizations_skip)):
+            preferences = provider_preferences("ranker", model)
+            if preferences is not None:
+                body["provider"] = preferences
         self._in_flight += 1
         reconciled = False
         try:
-            resp = await client.post("/rerank", json={
-                "model": model,
-                "query": query,
-                "documents": documents,
-                "top_n": top_n,
-            })
+            resp = await client.post("/rerank", json=body)
             _raise_for_status(resp, "rerank")
             data = resp.json()
             usage = data.get("usage", {}) or {}
@@ -1531,6 +1800,9 @@ class OpenRouterClient:
             # was the one tier that never appeared in any total.
             reconciled = True
             self._release(reservation)
+            self._record_call("ranker", model, provider=data.get("provider"),
+                              prompt_tokens=int(usage.get("total_tokens") or 0),
+                              cost=float(usage.get("cost") or 0.0))
             self._account("ranker", float(usage.get("cost") or 0.0),
                           prompt_tokens=int(usage.get("total_tokens") or 0),
                           reservation=reservation)
@@ -1538,6 +1810,8 @@ class OpenRouterClient:
             if not reconciled:
                 self._fail_call("ranker", model, _failure_kind(exc),
                                 reservation)
+                self._record_call("ranker", model,
+                                  outcome=f"failed: {_failure_kind(exc)}")
             raise
         logger.debug(
             "rerank %s: %s docs, %s tokens, cost %s",
@@ -1558,6 +1832,7 @@ class OpenRouterClient:
         max_retries: int = 3,
         schema: type | None = None,
         reasoning: dict[str, Any] | None = None,
+        expect_keys: tuple[str, ...] = (),
     ) -> tuple[dict[str, Any], ModelResponse]:
         """Chat and parse the response as JSON. Returns (parsed_dict, response).
 
@@ -1565,6 +1840,14 @@ class OpenRouterClient:
         it inside the retry loop. Syntactically valid JSON of the wrong shape is
         as useless as unparseable text, and a model that produced one usually
         produces a correct one on the next attempt — so both get the same retries.
+
+        An empty object, or one holding none of `expect_keys`, is an empty reply
+        too (the serving plan of 2026-12-08): GLM 5.3 sent {} 65 times in
+        December and every one was accepted, so 28 of 43 runs lost a research
+        step without a word. It is asked again while attempts remain. When they
+        run out, the call returns that reply exactly as it did before this
+        repair, so every caller falls back as it always has, and the loss is put
+        on the record (lost_to_empty, and the attempt's call-record row).
         """
         import asyncio as _aio
 
@@ -1591,20 +1874,60 @@ class OpenRouterClient:
         empty_provider: str | None = None
         empty_finish: str | None = None
         empty_completion: int = 0
+        # The serving plan of 2026-12-08: a reply cut off at the ceiling with no
+        # text is never sent again as it was. Run 80 sent the same request to the
+        # provider that had cut it off three times, 24 minutes. The next attempt
+        # names every provider that cut it off in provider.ignore, so another one
+        # answers; when the seat has no other, the call ends at once with the
+        # error it always ended with, and no second bill is run up.
+        cut_off_by: list[str] = []
+        attempts_made = 0
+        # The last empty object, which is what this call returned before the
+        # repair, and what it returns when no later attempt does better.
+        fallback: tuple[dict[str, Any], ModelResponse] | None = None
         for attempt in range(max_retries):
             if attempt > 0:
+                if cut_off_by and not self._provider_left(function, cut_off_by):
+                    logger.warning(
+                        "%s was cut off at its ceiling by %s, and no other provider may "
+                        "serve it — not sent again", function, ", ".join(cut_off_by))
+                    break
                 await _aio.sleep(min(2 ** attempt, 8))
-            response = await self.chat(
-                function=function,
-                system_prompt=system_prompt,
-                user_message=user_message + correction,
-                response_format={"type": "json_object"},
-                temperature=temperature,
-                max_tokens=max_tokens,
-                # Absent unless asked for, as in chat(): a call that sets no
-                # effort reaches chat() exactly as it did before the option.
-                **({"reasoning": reasoning} if reasoning else {}),
-            )
+            numbered = call_attempt.set(attempt + 1)
+            try:
+                response = await self.chat(
+                    function=function,
+                    system_prompt=system_prompt,
+                    user_message=user_message + correction,
+                    response_format={"type": "json_object"},
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    # Absent unless asked for, as in chat(): a call that sets no
+                    # effort reaches chat() exactly as it did before the option.
+                    **({"reasoning": reasoning} if reasoning else {}),
+                    **({"ignore_providers": list(cut_off_by)} if cut_off_by else {}),
+                )
+            except BudgetExceeded:
+                raise
+            except Exception as exc:
+                # With the cut-off providers ignored, a 404 is the router finding
+                # no other endpoint: the seat had one provider after all.
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                if cut_off_by and status == 404:
+                    logger.warning(
+                        "%s was cut off at its ceiling by %s, and the router has no "
+                        "other provider for it — not sent again",
+                        function, ", ".join(cut_off_by))
+                    break
+                # A retry this repair added must not fail a call that had a reply.
+                if fallback is not None:
+                    logger.warning("%s: a retry after an empty object failed (%s) — "
+                                   "the empty object stands", function, exc)
+                    break
+                raise
+            finally:
+                call_attempt.reset(numbered)
+            attempts_made += 1
             if not (response.content or "").strip():
                 detail = (
                     f"model returned no text (provider={response.provider}, "
@@ -1627,6 +1950,9 @@ class OpenRouterClient:
                 empty_provider = response.provider
                 empty_finish = response.finish_reason
                 empty_completion = response.completion_tokens
+                if (response.finish_reason == "length" and response.provider
+                        and response.provider not in cut_off_by):
+                    cut_off_by.append(response.provider)
                 logger.warning(
                     "Empty reply (attempt %d/%d) for %s: %s",
                     attempt + 1, max_retries, function, detail,
@@ -1637,13 +1963,27 @@ class OpenRouterClient:
                 parsed = self._extract_json(response.content)
                 if schema is not None:
                     schema(**parsed)
-                return parsed, response
+                if not _hollow(parsed, expect_keys):
+                    return parsed, response
+                fallback = (parsed, response)
+                if response.record is not None:
+                    response.record["outcome"] = "empty_object"
+                if attempt + 1 < max_retries:
+                    self._count_retry(self.RETRY_EMPTY_REPLY)
+                    logger.warning(
+                        "Empty object (attempt %d/%d) for %s from %s: %s",
+                        attempt + 1, max_retries, function, response.provider,
+                        (response.content or "")[:120])
+                    continue
+                break
             # ValidationError subclasses ValueError, so it must be caught first
             # or the clause below swallows it — which is what happened, and it
             # logged every schema violation as a parse failure.
             except ValidationError as e:
                 last_error = e
                 correction = _rejection_note(e)
+                if response.record is not None:
+                    response.record["outcome"] = "schema_rejection"
                 self._count_retry(self.RETRY_SCHEMA_REJECTION)
                 self.rejections_by_function[function] = (
                     self.rejections_by_function.get(function, 0) + 1)
@@ -1658,19 +1998,36 @@ class OpenRouterClient:
             except (json.JSONDecodeError, ValueError) as e:
                 last_error = e
                 correction = _rejection_note(e)
+                if response.record is not None:
+                    response.record["outcome"] = "parse_failure"
                 self._count_retry(self.RETRY_PARSE_FAILURE)
                 logger.warning(
                     "JSON parse failed (attempt %d/%d) for %s: %s — raw: %s",
                     attempt + 1, max_retries, function, e, (response.content or "")[:300],
                 )
+        if fallback is not None:
+            parsed, response = fallback
+            self.lost_to_empty.append({
+                "function": function,
+                "provider": response.provider,
+                "model": response.model,
+                "attempts": attempts_made,
+                "reply": sorted(parsed) if parsed else "{}",
+            })
+            logger.warning(
+                "%s: every attempt came back empty or failed; the empty object from %s "
+                "stands and this step is lost", function, response.provider)
+            return parsed, response
         # The retries exhausted. An all-empty sequence means the provider
         # ended the call without producing output — a distinct failure
         # class, not a schema rejection and not a parse failure, so it
         # raises its own exception carrying the serving. Counted per call
         # above (empty_attempts), not read back from the client-wide
         # counter, so a call whose own attempts were mixed — or a client
-        # with history — cannot be misread as all-empty.
-        if empty_attempts >= max_retries and empty_provider is not None:
+        # with history — cannot be misread as all-empty. A call ended early
+        # because no provider was left after a cut-off is all-empty over the
+        # attempts it made.
+        if attempts_made and empty_attempts == attempts_made and empty_provider is not None:
             failure = ProviderFailure(function, empty_provider, str(last_error))
             self.provider_failures.append({
                 "function": function,
@@ -1679,10 +2036,23 @@ class OpenRouterClient:
                 "serving": failure.serving(self.get_model(function)),
                 "finish_reason": empty_finish,
                 "completion_tokens": empty_completion,
-                "attempts": max_retries,
+                "attempts": attempts_made,
             })
             raise failure from last_error
         raise last_error
+
+    def _provider_left(self, function: str, ignored: list[str]) -> bool:
+        """Whether a provider is left for this call once `ignored` are left out.
+
+        Known only when the call sends an order with fallbacks off: the order is
+        then every provider it may go to. Otherwise the router may have another,
+        and the next attempt asks it."""
+        preferences = provider_preferences(function, self.get_model(function)) or {}
+        order = preferences.get("order") or []
+        if not order or preferences.get("allow_fallbacks"):
+            return True
+        gone = {_provider_slug(p) for p in ignored}
+        return any(_provider_slug(p) not in gone for p in order)
 
     @staticmethod
     def _extract_json(text: str) -> dict[str, Any]:
@@ -1777,6 +2147,24 @@ _model_pricing: dict[str, tuple[float, float]] = {}
 # model id -> its context window in tokens, from the provider catalogue
 # (premium_reading_chars keeps a premium run's pages inside it)
 _model_context: dict[str, int] = {}
+
+# model id -> the request parameters its endpoints take (the catalogue's
+# supported_parameters), from the provider catalogue. Read by model_can_reason.
+_model_parameters: dict[str, frozenset[str]] = {}
+
+
+def model_can_reason(model: str | None) -> bool:
+    """Whether a reasoning option may be sent to this model.
+
+    Owner's ruling of 2026-12-08 (the serving plan): reasoning only to a model that
+    can reason. With OPENROUTER_REQUIRE_PARAMETERS on, a reasoning field sent to a
+    model whose endpoints do not take it leaves the seat with no provider. False
+    only when the catalogue lists the model's parameters without reasoning; a model
+    the catalogue does not list, or lists with no parameters, is sent the option as
+    the call asked.
+    """
+    listed = _model_parameters.get(model or "")
+    return listed is None or "reasoning" in listed
 
 
 def _premium_timeout() -> httpx.Timeout:
@@ -1984,6 +2372,11 @@ async def check_models() -> dict[str, dict]:
             catalogue = resp.json().get("data", [])
             available_ids = {m["id"] for m in catalogue}
             for m in catalogue:
+                # Read before the price: a model the spend guard cannot rate still
+                # names the parameters it takes (model_can_reason).
+                parameters = m.get("supported_parameters")
+                if isinstance(parameters, list) and parameters:
+                    _model_parameters[m["id"]] = frozenset(str(p) for p in parameters)
                 pricing = m.get("pricing") or {}
                 # A component the catalogue does not price is unknown,
                 # not free: the model stays unrated — the guard is
@@ -2041,6 +2434,8 @@ async def check_models() -> dict[str, dict]:
         if model_id in _model_pricing or ":" not in model_id:
             continue
         base, _separator, _variant = model_id.rpartition(":")
+        if base in _model_parameters and model_id not in _model_parameters:
+            _model_parameters[model_id] = _model_parameters[base]
         if base in _model_pricing:
             _model_pricing[model_id] = _model_pricing[base]
             if base in _model_context:

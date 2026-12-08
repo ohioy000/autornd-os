@@ -44,6 +44,14 @@ PLACEHOLDERS: dict[str, str] = {
     "OPENROUTER_BASE_URL": "https://openrouter.ai/api/v1",
     "OPENROUTER_PROVIDER_ORDER": "",
     "OPENROUTER_PROVIDER_FALLBACKS": "",
+    # the serving policy (owner's rulings of 2026-12-08) — empty: no rule is sent,
+    # as on a machine that never set one
+    "OPENROUTER_QUANTIZATIONS": "",
+    "OPENROUTER_QUANTIZATIONS_SKIP": "",
+    "OPENROUTER_REQUIRE_PARAMETERS": "",
+    "OPENROUTER_DATA_COLLECTION": "",
+    "OPENROUTER_ZDR": "",
+    "OPENROUTER_POLICY_EXEMPT": "",
     # per-profile model pins — empty: every profile reads the tiers, as on a machine
     # that never set one
     "PROFILE_MODELS": "",
@@ -75,7 +83,7 @@ PLACEHOLDERS: dict[str, str] = {
     "VALIDATE_MAX_TOKENS": "8000",
     "JUDGE_MAX_TOKENS": "8000",
     "RECOMPUTE_MAX_TOKENS": "32768",
-    "RESEARCH_MAX_TOKENS": "32768",
+    "RESEARCH_MAX_TOKENS": "65536",
     "SEARCH_MAX_TOKENS": "1500",
     "SEARCH_MAX_TOKENS_CONSEQUENTIAL": "4000",
     "LOOKUP_AVOID_UNREADABLE": "true",
