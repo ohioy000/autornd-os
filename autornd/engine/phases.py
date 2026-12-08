@@ -14,7 +14,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from autornd.config import settings
+from autornd.config import SEAT_EFFORT, settings
 from autornd.graph.checks import dissent_anchored
 from autornd.models.verdicts import (
     AsksVerdict,
@@ -304,6 +304,9 @@ Request:
         system_prompt=f"You are a triage classifier for {f['team']}. Respond with JSON only.",
         user_message=prompt,
        schema=TriageVerdict,
+        # Owner's ruling of 2026-12-08 (the serving plan): xhigh, sent explicitly;
+        # nothing was sent before, and the provider's default decided.
+        reasoning={"effort": SEAT_EFFORT},
     )
     verdict = TriageVerdict(**data)
     enforce_triage_composition(verdict)
@@ -325,6 +328,12 @@ MENU_KINDS_INSTRUCTION = (
     "verdict, inside a menu or not. A rule about how to write or present "
     "the answer, such as labelling each step, citing sources, or stating what code "
     "outputs, is a format.\n")
+
+# The asks call's ceiling (owner's ruling of 2026-12-08, the serving plan). It ran
+# at chat_json's 16,384 default with reasoning off; at xhigh about 15,500 of those
+# tokens go to reasoning and leave about 800 for the JSON, which is how runs 14, 15,
+# 16 and 18 failed, so the ceiling rises with the effort. Billed only when used.
+ASKS_MAX_TOKENS = 65536
 
 
 async def run_asks(
@@ -378,9 +387,12 @@ Request:
         # 16,384-token budget thinking and wrote nothing, on two different
         # providers. The same model did the same thing to the authoring script's
         # plan stage (2026-11-21); only {"enabled": False} stops it, since it
-        # ignores the lower reasoning levels. Turned off for this call alone —
-        # the triage phase itself (run_triage) has not shown the failure.
-        reasoning={"enabled": False},
+        # ignores the lower reasoning levels, and it was turned off for this call
+        # alone. Owner's ruling of 2026-12-08 (the serving plan): xhigh, with the
+        # ceiling raised first (ASKS_MAX_TOKENS), since at xhigh about 15,500 of
+        # 16,384 tokens go to reasoning and leave about 800 for the JSON.
+        max_tokens=ASKS_MAX_TOKENS,
+        reasoning={"effort": SEAT_EFFORT},
     )
     verdict = AsksVerdict(**data)
     return verdict, response
@@ -468,6 +480,8 @@ Request:
         user_message=prompt,
         max_tokens=max_tokens or settings.plan_max_tokens,
         schema=PlanVerdict,
+        # Owner's ruling of 2026-12-08 (the serving plan): xhigh, sent explicitly.
+        reasoning={"effort": SEAT_EFFORT},
     )
     verdict = PlanVerdict(**data)
     return verdict, response
@@ -866,11 +880,17 @@ THE PREVIOUS ATTEMPT LEFT THESE SUCCESS CRITERIA UNMET — satisfy each one:
 # ruling, 2026-12-03: hard problems get "way more context", budgeted). Run 11's
 # answer misread one definition in its question; the smallest case did not show
 # the error and the next one did.
-# The reasoning effort the premium answer and the check model ask for. The
+# The reasoning effort the check model asks for, and the premium answer did
+# until 2026-12-08 (PREMIUM_EFFORT, below). The
 # owner's default is "xhigh" until further notice (2026-12-07): "max" on run 5
 # (R1 on kaylab) cost about three times as much ('$1.62' for the run), and the
 # owner decides any change to it. The tiers are low, high, xhigh and max.
 TOP_EFFORT = "xhigh"
+
+# The premium answer's effort (owner's ruling of 2026-12-08, the serving plan):
+# high, one of the three levels the premium model lists (low, high, max). The
+# check keeps TOP_EFFORT; every other seat asks for config.SEAT_EFFORT.
+PREMIUM_EFFORT = "high"
 
 
 PREMIUM_WORK_NOTE = """
@@ -1127,8 +1147,12 @@ Original request:
         # three attempts (131,072, 3,278 then 108,009 completion tokens, '$1.25')
         # without writing an answer, two cut at length and one at a provider
         # error. Owner's instruction: keep the provider, ask for the model's
-        # top reasoning effort instead (TOP_EFFORT, above).
-        reasoning={"effort": TOP_EFFORT} if lead.router_function == "premium" else None,
+        # top reasoning effort instead (TOP_EFFORT, above). Owner's ruling of
+        # 2026-12-08 (the serving plan): the premium answer asks for high
+        # (PREMIUM_EFFORT, above), and any other lead for xhigh, where nothing
+        # was sent before.
+        reasoning={"effort": PREMIUM_EFFORT if lead.router_function == "premium"
+                   else SEAT_EFFORT},
     )
     responses.append(lead_resp)
     lead_data["iteration"] = iteration
@@ -1248,6 +1272,9 @@ Compute the answer yourself. Return JSON with results: one entry per listed ask,
                 user_message=prompt,
                 schema=RecomputeVerdict,
                 max_tokens=max_tokens or settings.recompute_max_tokens,
+                # Owner's ruling of 2026-12-08 (the serving plan): xhigh, sent
+                # explicitly; nothing was sent before.
+                reasoning={"effort": SEAT_EFFORT},
             )
         except BudgetExceeded:
             # A spend stop ends the run as every other call's does (owner's

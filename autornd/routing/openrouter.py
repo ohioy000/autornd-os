@@ -1518,6 +1518,10 @@ class OpenRouterClient:
         model = model or self.get_model(function)
         if function == "premium" and tier_model("premium", settings.model_premium):
             max_tokens = self.premium_reply_tokens(model, max_tokens)
+        # Reasoning only to a model that can reason (the serving plan, 2026-12-08):
+        # the catalogue says which, and the record shows what was sent.
+        if reasoning and not model_can_reason(model):
+            reasoning = None
         prompt_bytes = _prompt_bytes(system_prompt, user_message)
         # The client first, before anything is reserved, as decide() and the ranker do. Found
         # 2026-12-01 on a cold start from the README with no key: the client was asked for
@@ -2144,6 +2148,24 @@ _model_pricing: dict[str, tuple[float, float]] = {}
 # (premium_reading_chars keeps a premium run's pages inside it)
 _model_context: dict[str, int] = {}
 
+# model id -> the request parameters its endpoints take (the catalogue's
+# supported_parameters), from the provider catalogue. Read by model_can_reason.
+_model_parameters: dict[str, frozenset[str]] = {}
+
+
+def model_can_reason(model: str | None) -> bool:
+    """Whether a reasoning option may be sent to this model.
+
+    Owner's ruling of 2026-12-08 (the serving plan): reasoning only to a model that
+    can reason. With OPENROUTER_REQUIRE_PARAMETERS on, a reasoning field sent to a
+    model whose endpoints do not take it leaves the seat with no provider. False
+    only when the catalogue lists the model's parameters without reasoning; a model
+    the catalogue does not list, or lists with no parameters, is sent the option as
+    the call asked.
+    """
+    listed = _model_parameters.get(model or "")
+    return listed is None or "reasoning" in listed
+
 
 def _premium_timeout() -> httpx.Timeout:
     """How long a premium call may wait for its reply.
@@ -2350,6 +2372,11 @@ async def check_models() -> dict[str, dict]:
             catalogue = resp.json().get("data", [])
             available_ids = {m["id"] for m in catalogue}
             for m in catalogue:
+                # Read before the price: a model the spend guard cannot rate still
+                # names the parameters it takes (model_can_reason).
+                parameters = m.get("supported_parameters")
+                if isinstance(parameters, list) and parameters:
+                    _model_parameters[m["id"]] = frozenset(str(p) for p in parameters)
                 pricing = m.get("pricing") or {}
                 # A component the catalogue does not price is unknown,
                 # not free: the model stays unrated — the guard is
@@ -2407,6 +2434,8 @@ async def check_models() -> dict[str, dict]:
         if model_id in _model_pricing or ":" not in model_id:
             continue
         base, _separator, _variant = model_id.rpartition(":")
+        if base in _model_parameters and model_id not in _model_parameters:
+            _model_parameters[model_id] = _model_parameters[base]
         if base in _model_pricing:
             _model_pricing[model_id] = _model_pricing[base]
             if base in _model_context:

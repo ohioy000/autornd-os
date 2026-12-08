@@ -79,11 +79,14 @@ class TestForcedReasoning:
 
 
 @pytest.mark.asyncio
-class TestThePremiumLeadAsksForTheTopEffort:
+class TestThePremiumLeadAsksForItsOwnEffort:
     """p3-t5 (run 21, 2026-12-03): the premium lead burned 131,072, then 3,278,
     then 108,009 completion tokens across three attempts and never wrote an
     answer, '$1.25' spent. Owner's instruction: keep the provider pin, ask for
-    the model's top reasoning effort."""
+    the model's top reasoning effort. Owner's ruling of 2026-12-08 (the serving
+    plan): the premium answer asks for high, and any other lead for xhigh,
+    where it asked for nothing. These tests pinned xhigh and nothing and are
+    corrected for the ruling."""
 
     def _premium_specialist(self) -> Specialist:
         return Specialist(
@@ -92,7 +95,7 @@ class TestThePremiumLeadAsksForTheTopEffort:
             router_function="premium",
         )
 
-    async def test_a_premium_lead_is_asked_for_the_top_effort(self):
+    async def test_a_premium_lead_is_asked_for_high(self):
         kw_seen: list[dict] = []
 
         client = OpenRouterClient(api_key="test")
@@ -107,9 +110,9 @@ class TestThePremiumLeadAsksForTheTopEffort:
 
         await run_implement(client, "Prove it", _plan(), [self._premium_specialist()],
                             iteration=1)
-        assert kw_seen[0]["reasoning"] == {"effort": "xhigh"}
+        assert kw_seen[0]["reasoning"] == {"effort": "high"}
 
-    async def test_a_non_premium_lead_asks_for_nothing(self):
+    async def test_a_non_premium_lead_asks_for_xhigh(self):
         prompts: list[str] = []
         kw_seen: list[dict] = []
 
@@ -122,4 +125,4 @@ class TestThePremiumLeadAsksForTheTopEffort:
 
         client.chat_json = AsyncMock(side_effect=_cap)
         await run_implement(client, "Build it", _plan(), [_specialist()], iteration=1)
-        assert kw_seen[0]["reasoning"] is None
+        assert kw_seen[0]["reasoning"] == {"effort": "xhigh"}

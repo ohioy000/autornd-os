@@ -22,9 +22,14 @@ import logging
 
 from pydantic import BaseModel, Field
 
-from autornd.engine.phases import TOP_EFFORT
-
 logger = logging.getLogger(__name__)
+
+# The judge's reasoning effort (owner's ruling of 2026-12-08, the serving plan):
+# max, the one seat above xhigh. The step-5 judge it replaces asked for xhigh and
+# was served by a provider that reported 0 reasoning tokens on all 11 of its
+# December calls; at max the judge may reason through about 62,000 of the
+# 65,536 tokens below.
+JUDGE_EFFORT = "max"
 
 # The judge's output ceiling, reasoning included. Chosen, not measured: the
 # check model at the same effort needed 65,536 on R1 (run 5 on kaylab).
@@ -85,7 +90,7 @@ async def judge_progress(client, request: str, before: dict, after: dict) -> tup
         schema=ProgressJudgement,
         temperature=0.0,
         max_tokens=PROGRESS_MAX_TOKENS,
-        reasoning={"effort": TOP_EFFORT},
+        reasoning={"effort": JUDGE_EFFORT},
     )
     judged = ProgressJudgement.model_validate(data)
     logger.info("Progress check, round %s against %s: progress=%s, %d fixed, %d unchanged",

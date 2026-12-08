@@ -46,6 +46,18 @@ SERVING_POLICY_SETTINGS = (
     "openrouter_zdr", "openrouter_policy_exempt",
 )
 
+# The reasoning effort a seat asks for (owner's ruling of 2026-12-08, the serving
+# plan): xhigh on every seat, "chosen as the safest for price", but the progress
+# judge (max, engine/progress.py JUDGE_EFFORT) and the premium answer (high,
+# engine/phases.py PREMIUM_EFFORT); the check keeps TOP_EFFORT. It replaces the
+# rulings of 21 November (research at medium) and 3 December (asks with reasoning
+# off), and turns the page reader's and the absence check's reasoning on. OpenRouter
+# gives a budget model about 95% of a call's token ceiling at xhigh, so each seat
+# whose ceiling would leave its reply too little room has it raised with the effort
+# (research, asks, the reader and the absence check, to 65,536). Sent only to a model
+# whose catalogue entry lists reasoning (routing/openrouter.py, model_can_reason).
+SEAT_EFFORT = "xhigh"
+
 
 def setting_list(raw: str) -> list[str]:
     """A comma-separated setting as its stripped, lower-case, non-empty parts."""
@@ -293,9 +305,13 @@ class Settings(BaseSettings):
     # twice at the cap (182 s and '$0.023' each) before a third try just fit
     # under it. Owner's ruling of 2026-11-21: correctness first, so give the tier
     # room. A ceiling is billed only when used, so this costs nothing on the calls
-    # that were already fine; the scoping call also asks for medium effort, which
-    # used 650 to 1,030 tokens, so the room is a margin and not the working size.
-    research_max_tokens: int = 32768
+    # that were already fine; the scoping call also asked for medium effort, which
+    # used 650 to 1,030 tokens, so the room was a margin and not the working size.
+    # Owner's ruling of 2026-12-08 (the serving plan): the tier asks for xhigh now
+    # (config.SEAT_EFFORT), and at xhigh about 31,000 of 32,768 tokens could go to
+    # reasoning, leaving about 1,600 for the briefing, so the ceiling is raised with
+    # the effort to 65,536.
+    research_max_tokens: int = 65536
 
     # Validate judges work; it does not redo it. Measured against live models
     # an unbounded validator produced 15k output tokens for a green/red verdict,

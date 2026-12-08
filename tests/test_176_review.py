@@ -34,6 +34,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from autornd.config import settings
 from autornd.engine import phases
 from autornd.evals.runner import READING_SHEET, replay_reading_sheet
 from autornd.graph.checks import (
@@ -449,15 +450,18 @@ class TestTheDoublecheckTakesAVerifyFirstRun:
         assert len(made) == 1
 
 
-# ── the asks node dispatches without max_tokens ───────────────
+# ── the asks node dispatches with its own ceiling ─────────────
 
-class TestRunAsksDispatchesWithoutMaxTokens:
-    """Item 6: the asks node dispatches with no max_tokens —
-    the client's own default (16384, as triage), not the plan
-    tier's ceiling. The asks node proposes a quote list, not a
-    deliverable; the plan ceiling was never measured for it."""
+class TestRunAsksDispatchesWithItsOwnCeiling:
+    """Item 6: the asks node never takes the plan tier's ceiling. It
+    proposes a quote list, not a deliverable; the plan ceiling was never
+    measured for it. It ran at the client's own default (16384, as triage)
+    until the owner's ruling of 2026-12-08 (the serving plan) raised its
+    ceiling with its xhigh effort to its own, ASKS_MAX_TOKENS: at xhigh
+    about 15,500 of 16,384 tokens go to reasoning. This test pinned the
+    default and is corrected for the ruling."""
 
-    async def test_the_asks_dispatch_carries_no_max_tokens(self):
+    async def test_the_asks_dispatch_carries_its_own_ceiling(self):
         client = OpenRouterClient(api_key="test")
         dispatched: list[dict[str, Any]] = []
 
@@ -477,15 +481,19 @@ class TestRunAsksDispatchesWithoutMaxTokens:
             client, "Set the retry backoff to 60 seconds.")
         assert verdict.asks[0].quote == "the retry backoff"
         assert len(dispatched) == 1
-        assert "max_tokens" not in dispatched[0]
+        assert dispatched[0]["max_tokens"] == phases.ASKS_MAX_TOKENS == 65536
+        assert phases.ASKS_MAX_TOKENS != settings.plan_max_tokens
 
 
-class TestRunAsksTurnsReasoningOff:
+class TestRunAsksReasonsAtTheSeatEffort:
     """p3-t1 through p3-t3 (runs 14-16, 2026-12-03): the triage tier's
-    reasoning model spent its whole token budget thinking on a long request
-    and wrote nothing, on two providers. Only {"enabled": False} stops it."""
+    reasoning model spent its whole 16,384-token budget thinking on a long
+    request and wrote nothing, on two providers, and the asks call turned
+    reasoning off. Owner's ruling of 2026-12-08 (the serving plan): xhigh,
+    with the ceiling raised first (the class above). This test pinned
+    reasoning off and is corrected for the ruling."""
 
-    async def test_the_asks_dispatch_turns_reasoning_off(self):
+    async def test_the_asks_dispatch_asks_for_xhigh(self):
         client = OpenRouterClient(api_key="test")
         dispatched: list[dict[str, Any]] = []
 
@@ -501,4 +509,4 @@ class TestRunAsksTurnsReasoningOff:
         client.close = AsyncMock()
 
         await phases.run_asks(client, "Set the retry backoff to 60 seconds.")
-        assert dispatched[0]["reasoning"] == {"enabled": False}
+        assert dispatched[0]["reasoning"] == {"effort": "xhigh"}

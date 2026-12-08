@@ -12,7 +12,7 @@ import logging
 from pathlib import Path
 from typing import Optional
 
-from autornd.config import settings
+from autornd.config import SEAT_EFFORT, settings
 from autornd.models.verdicts import domain_key, role_key
 from autornd.knowledge.store import retrieve
 from autornd.models.verdicts import Domain, SpecialistRole
@@ -365,12 +365,13 @@ async def expand_queries(client, request: str) -> list[str]:
             user_message=QUERY_PROMPT.format(request=request, **framing()),
             temperature=0.0,
             max_tokens=settings.research_max_tokens,
-            # Medium effort, as the scoping call below (owner's ruling of
-            # 2026-11-21: medium for the tier). Found in the probe of that
-            # day: at the provider's default this call took 24,253 tokens,
+            # Medium effort until 2026-12-08, as the scoping call below (owner's
+            # ruling of 2026-11-21: medium for the tier). Found in the probe of
+            # that day: at the provider's default this call took 24,253 tokens,
             # 189 s and '$0.034' on X12, where an earlier probe of the same
-            # call had used 1,123.
-            reasoning={"effort": "medium"},
+            # call had used 1,123. Owner's ruling of 2026-12-08 (the serving
+            # plan): xhigh, with the tier's ceiling raised to 65,536 with it.
+            reasoning={"effort": SEAT_EFFORT},
             # The serving plan of 2026-12-08: a reply without this key is an
             # empty reply, asked again, and on the record if it stays empty.
             expect_keys=("queries",),
@@ -464,7 +465,7 @@ async def synthesize_briefing(client, request: str, chunks: list[dict],
             user_message=BRIEFING_PROMPT.format(request=request, excerpts=excerpts, **framing()),
             temperature=0.1,
             max_tokens=settings.research_max_tokens,
-            reasoning={"effort": "medium"},
+            reasoning={"effort": SEAT_EFFORT},
             expect_keys=("briefing", "gaps", "blocking_gaps"),
         )
         briefing = (data.get("briefing") or "").strip()
@@ -719,9 +720,11 @@ async def analyze_request(client, request: str) -> tuple[str, list[str]]:
             # provider's default this call spent 4,000 to 30,000 tokens
             # reasoning on the hold-out questions tried and on X12 twice
             # returned nothing at the old 16,384 cap; at medium it used 650 to
-            # 1,030 tokens and all four units run through it were right.
+            # 1,030 tokens and all four units run through it were right. Owner's
+            # ruling of 2026-12-08 (the serving plan): xhigh, replacing medium,
+            # with the tier's ceiling raised to 65,536 with it.
             max_tokens=settings.research_max_tokens,
-            reasoning={"effort": "medium"},
+            reasoning={"effort": SEAT_EFFORT},
             expect_keys=("objective", "unknowns", "blocking_unknowns", "assumptions",
                          "considerations"),
         )
