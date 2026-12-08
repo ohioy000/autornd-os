@@ -49,7 +49,9 @@ SERVING_POLICY_SETTINGS = (
 # The reasoning effort a seat asks for (owner's ruling of 2026-12-08, the serving
 # plan): xhigh on every seat, "chosen as the safest for price", but the progress
 # judge (max, engine/progress.py JUDGE_EFFORT) and the premium answer (high,
-# engine/phases.py PREMIUM_EFFORT); the check keeps TOP_EFFORT. It replaces the
+# engine/phases.py PREMIUM_EFFORT); the check keeps TOP_EFFORT, and the recompute
+# samples think with reasoning off (owner, later on 2026-12-08: a simple step that
+# should not think long; engine/phases.py run_recompute). It replaces the
 # rulings of 21 November (research at medium) and 3 December (asks with reasoning
 # off), and turns the page reader's and the absence check's reasoning on. OpenRouter
 # gives a budget model about 95% of a call's token ceiling at xhigh, so each seat

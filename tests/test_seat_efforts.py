@@ -1,7 +1,9 @@
 """The reasoning effort each seat asks for (owner's ruling of 2026-12-08, the serving plan).
 
-xhigh on every seat, but the progress judge at max and the premium answer at high;
-the check keeps TOP_EFFORT, xhigh. Research and the asks call have their ceilings
+xhigh on every seat, but the progress judge at max and the premium answer at high,
+and the recompute samples with thinking off (the owner, later on 2026-12-08: a simple
+step that should not think long); the check keeps TOP_EFFORT, xhigh. Research and the
+asks call have their ceilings
 raised with the effort, as do the page reader and the absence check: at xhigh
 OpenRouter gives a budget model about 95% of a call's ceiling to reasoning. And
 reasoning goes only to a model that can reason: the catalogue's supported_parameters,
@@ -81,14 +83,17 @@ class TestEachSeatSendsItsEffort:
         assert len(plan) == 1
         assert plan[0]["reasoning"] == {"effort": "xhigh"}
 
-    async def test_a_recompute_sample_sends_xhigh(self):
-        """Break-proof: take reasoning= out of the sample call and this fails."""
+    async def test_every_recompute_sample_turns_thinking_off(self):
+        """Corrected (rule 7) on the owner's ruling of 2026-12-08, after the serving
+        plan: the samples are a simple step that should not think long, so each one
+        sends thinking off where the plan's xhigh had been. Break-proof: put xhigh
+        back, or take reasoning= out of the sample call, and this fails."""
         client, seen = _recording({"results": [{"ask": 1, "value": "2", "unit": ""}]})
         await phases.run_recompute(client, "Compute it.",
                                    asks=[{"number": 1, "quote": "the value", "kind": "value"}],
-                                   samples=1)
-        assert seen and all(s["function"] == "recompute" for s in seen)
-        assert all(s["reasoning"] == {"effort": "xhigh"} for s in seen)
+                                   samples=2)
+        assert len(seen) == 2 and all(s["function"] == "recompute" for s in seen)
+        assert all(s["reasoning"] == {"enabled": False} for s in seen)
 
     async def test_the_progress_judge_sends_max_with_its_ceiling(self):
         """Break-proof: put TOP_EFFORT back in judge_progress and this fails."""
