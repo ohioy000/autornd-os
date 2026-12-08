@@ -385,8 +385,12 @@ class PhaseRunner:
         # tells its page readers to escape the backslashes of the formulas they
         # copy (knowledge/research.py, READER_ESCAPE_RULE); reset after, so no
         # other node's lookup is told.
-        from autornd.knowledge.research import escape_formulas
+        from autornd.knowledge.research import escape_formulas, readers_on
         escaping = escape_formulas.set(bool(node.args.get("escape_formulas")))
+        # Owner's ruling of 2026-12-08 (the serving plan): a context node with
+        # readers: false makes no page-reader call in its lookup
+        # (knowledge/research.py, readers_on); set back after, as above.
+        reading = readers_on.set(bool(node.args.get("readers", True)))
         try:
             async with self._switching("grounding", state):
                 self.context = await build_phase_context(
@@ -397,6 +401,7 @@ class PhaseRunner:
                     asks=asks,
                 )
         finally:
+            readers_on.reset(reading)
             escape_formulas.reset(escaping)
         self.deferred_gaps = deferred
         self._record_sources("grounding", lookup.get("sources") or [], state)

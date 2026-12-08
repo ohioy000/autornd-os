@@ -68,6 +68,11 @@ nodes:
       # readings to "Invalid \escape" on mathematics pages. Only this
       # workflow's readers are told; the base parser is unchanged.
       escape_formulas: true
+      # Owner's ruling of 2026-12-08 (the serving plan): no page reader in
+      # this workflow's lookups, even with MODEL_READER set. Every other
+      # workflow keeps its readers. escape_formulas above then has nothing to
+      # act on, and stays as it is.
+      readers: false
 
   # ── decision switches, before the answer ─────────────────────────
   # The switch that reads the request alone: does it need a calculation

@@ -789,6 +789,14 @@ READER_ESCAPE_RULE = (
 escape_formulas: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "escape_formulas", default=False)
 
+# Owner's ruling of 2026-12-08 (the serving plan): the page reader is off in the
+# two mathematics workflows and stays on for the general harness, where it serves
+# lookup answers. A context node with readers: false clears this for its own
+# lookup, so the lookup makes no reader call even with MODEL_READER set; the
+# adapter sets it back after the node, so no other node's lookup is changed.
+readers_on: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "readers_on", default=True)
+
 
 async def _read_chunk(client, question: str, chunk: str) -> list[str]:
     """One call of the reader model: the passages it copied from one stretch.
@@ -887,7 +895,8 @@ async def _read_documents(near: dict[str, str], terms: set[str],
     quotes: list[Quote] = []
     documents: list[dict] = []
     read_by_reader: dict[str, dict] = {}
-    if client is not None and tier_model("reader", settings.model_reader):
+    if (client is not None and readers_on.get()
+            and tier_model("reader", settings.model_reader)):
         read_by_reader = await _read_with_readers(
             client, question,
             {u: pg.text for u, pg in zip(urls, pages) if pg.fetched}, terms)
