@@ -332,7 +332,9 @@ MENU_KINDS_INSTRUCTION = (
 # The asks call's ceiling (owner's ruling of 2026-12-08, the serving plan). It ran
 # at chat_json's 16,384 default with reasoning off; at xhigh about 15,500 of those
 # tokens go to reasoning and leave about 800 for the JSON, which is how runs 14, 15,
-# 16 and 18 failed, so the ceiling rises with the effort. Billed only when used.
+# 16 and 18 failed, so the ceiling rose with the effort. Reasoning is off again
+# since the probe of 2026-12-08 (run_asks) and the ceiling stays: a JSON list of
+# quotes stops far below it, and a ceiling is billed only when used.
 ASKS_MAX_TOKENS = 65536
 
 
@@ -389,10 +391,13 @@ Request:
         # plan stage (2026-11-21); only {"enabled": False} stops it, since it
         # ignores the lower reasoning levels, and it was turned off for this call
         # alone. Owner's ruling of 2026-12-08 (the serving plan): xhigh, with the
-        # ceiling raised first (ASKS_MAX_TOKENS), since at xhigh about 15,500 of
-        # 16,384 tokens go to reasoning and leave about 800 for the JSON.
+        # ceiling raised first (ASKS_MAX_TOKENS). Off again after the 12-request
+        # probe of 2026-12-08, on the owner's go-ahead to set each seat from its
+        # numbers: at xhigh 2 of the 12 calls spent the whole 65,536-token ceiling
+        # thinking and wrote nothing, and each stopped its run, while with
+        # reasoning off from 3 to 7 December the call never failed.
         max_tokens=ASKS_MAX_TOKENS,
-        reasoning={"effort": SEAT_EFFORT},
+        reasoning={"enabled": False},
     )
     verdict = AsksVerdict(**data)
     return verdict, response

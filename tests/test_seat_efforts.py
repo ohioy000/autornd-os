@@ -2,8 +2,9 @@
 
 xhigh on every seat, but the progress judge at max and the premium answer at high,
 and the recompute samples with thinking off (the owner, later on 2026-12-08: a simple
-step that should not think long); the check keeps TOP_EFFORT, xhigh. Research and the
-asks call have their ceilings
+step that should not think long); the check keeps TOP_EFFORT, xhigh. The asks call and
+the page reader are off again after the probe of 2026-12-08 (tests/test_176_review.py,
+tests/test_reader_tier.py). Research and the asks call have their ceilings
 raised with the effort, as do the page reader and the absence check: at xhigh
 OpenRouter gives a budget model about 95% of a call's ceiling to reasoning. And
 reasoning goes only to a model that can reason: the catalogue's supported_parameters,
