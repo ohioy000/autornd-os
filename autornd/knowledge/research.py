@@ -39,7 +39,7 @@ import unicodedata
 from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 
-from autornd.config import SEAT_EFFORT, settings
+from autornd.config import settings
 from autornd.knowledge.absence import Proof, name_terms, other_part, prove, render_proofs
 from autornd.knowledge.fetch import Source, fetch_source
 from autornd.knowledge.store import ingest_text, retrieve
@@ -270,8 +270,10 @@ READER_CONCURRENCY = 8
 # A reader call's ceiling. 1,200 while its reasoning was off; with reasoning on
 # (the measured call of 2026-11-20, below) the model reasoned through all 1,200
 # and sent no reply. Owner's ruling of 2026-12-08 (the serving plan): reasoning at
-# xhigh, which can spend about 95% of the ceiling, so the ceiling is raised with
-# it, to the 65,536 the plan gives the research tier and the asks call. Billed
+# xhigh, which can spend about 95% of the ceiling, so the ceiling was raised with
+# it, to the 65,536 the plan gives the research tier and the asks call. Reasoning
+# is off again since the probe of 2026-12-08 (_read_chunk) and the ceiling stays:
+# a reply of three copied passages stops far below it, and a ceiling is billed
 # only when used.
 READER_MAX_TOKENS = 65536
 # The shortest pointer looked for on a page. Shorter ones ("the limit") are
@@ -826,9 +828,15 @@ async def _read_chunk(client, question: str, chunk: str) -> list[str]:
             # no reply (finish "length"). Off, the same call used 23 output
             # tokens, not 118, at about a quarter of the cost, and it stayed
             # off until the owner's ruling of 2026-12-08 (the serving plan):
-            # xhigh, with the ceiling raised with it (READER_MAX_TOKENS). In
-            # the two mathematics workflows the reader is not called at all.
-            reasoning={"effort": SEAT_EFFORT},
+            # xhigh, with the ceiling raised with it (READER_MAX_TOKENS). Off
+            # again after the probe of 2026-12-08, on the owner's go-ahead to
+            # set each seat from its numbers: at xhigh 3 of 65 calls spent the
+            # whole 65,536-token ceiling and returned nothing, more than half
+            # of the tier's cost there, while off, 14,244 calls before the plan
+            # cost '$2.22' in all. Every passage is checked on the
+            # page (quote_found), so the thinking bought no safety. In the two
+            # mathematics workflows the reader is not called at all.
+            reasoning={"enabled": False},
         )
         data = extract_json((response.content or "").strip())
     except BudgetExceeded:

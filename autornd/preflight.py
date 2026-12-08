@@ -98,8 +98,10 @@ INFORMATIONAL_PARAMETERS = frozenset({"temperature"})
 
 # The functions whose calls send a reasoning option (owner's ruling of 2026-12-08,
 # the serving plan: xhigh on every seat but the judge, at max, and the premium
-# answer, at high; config.SEAT_EFFORT). With OPENROUTER_REQUIRE_PARAMETERS on, an
-# endpoint must list reasoning to serve them. A hand list, guarded:
+# answer, at high; config.SEAT_EFFORT). An option that turns reasoning off, as the
+# recompute samples, the asks call and the reader send, is still the parameter.
+# With OPENROUTER_REQUIRE_PARAMETERS on, an endpoint must list reasoning to serve
+# them. A hand list, guarded:
 # tests/test_preflight_policy.py drives each seat's real call and fails if a
 # function sends reasoning and is not listed here, or is listed and sends none.
 REASONING_FUNCTIONS = ("triage", "research", "architecture", "engineering",
@@ -119,7 +121,7 @@ def sent_parameters(function: str) -> tuple[str, ...]:
     (its listwise fallback is best-effort and never fails a run)."""
     if function in ("search", "reader"):
         # The reader's call is a plain chat too. It also sends `reasoning`
-        # (xhigh since the serving plan of 2026-12-08, research.py), which is NOT
+        # (off again since the probe of 2026-12-08, research.py), which is NOT
         # listed here: this pin check does not refuse an endpoint for it, a ruling
         # the owner has not made (docs/reviews/2026-11-21-per-profile-pins-and-
         # tuned-prompts.md, questions recorded; tests/test_profile_pin_coverage.py

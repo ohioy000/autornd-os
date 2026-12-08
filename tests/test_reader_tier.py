@@ -101,18 +101,23 @@ class TestTheTierIsOn:
         assert held and held[0].status == "found"
         assert docs[0]["reader"]["passages"] == 1 and docs[0]["reader"]["dropped"] == 0
 
-    async def test_the_reader_asks_for_xhigh_with_its_ceiling_raised(self, monkeypatch, served):
+    async def test_the_reader_turns_thinking_off_and_keeps_its_ceiling(self, monkeypatch,
+                                                                      served):
         """Measured live: with reasoning on, the model spent its whole 1,200-token
         budget thinking and returned nothing, and reasoning was turned off. Owner's
         ruling of 2026-12-08 (the serving plan): xhigh, with the ceiling raised
-        with it. This test pinned reasoning off and is corrected for the ruling.
-        Break-proof: change the option or the ceiling and this fails."""
+        with it, and this test was corrected to pin xhigh. Corrected back (rule 7)
+        after the probe of 2026-12-08, on the owner's go-ahead to set each seat
+        from its numbers: at xhigh 3 of 65 reader calls spent the whole 65,536-token
+        ceiling and returned nothing, more than half of the tier's cost there. The
+        ceiling stays, billed only when used. Break-proof: change the option or the
+        ceiling and this fails."""
         tier(monkeypatch)
         client = AsyncMock()
         client.chat = AsyncMock(return_value=reader_reply([]))
         await research._read_documents({URL: "p"}, TERMS, client, "q")
         assert client.chat.await_args_list
-        assert all(c.kwargs["reasoning"] == {"effort": "xhigh"}
+        assert all(c.kwargs["reasoning"] == {"enabled": False}
                    and c.kwargs["max_tokens"] == 65536
                    for c in client.chat.await_args_list)
 
