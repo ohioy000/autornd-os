@@ -885,16 +885,12 @@ THE PREVIOUS ATTEMPT LEFT THESE SUCCESS CRITERIA UNMET — satisfy each one:
 # ruling, 2026-12-03: hard problems get "way more context", budgeted). Run 11's
 # answer misread one definition in its question; the smallest case did not show
 # the error and the next one did.
-# The reasoning effort the check model asks for, and the premium answer did
-# until 2026-12-08 (PREMIUM_EFFORT, below). The
-# owner's default is "xhigh" until further notice (2026-12-07): "max" on run 5
-# (R1 on kaylab) cost about three times as much ('$1.62' for the run), and the
-# owner decides any change to it. The tiers are low, high, xhigh and max.
-TOP_EFFORT = "xhigh"
-
 # The premium answer's effort (owner's ruling of 2026-12-08, the serving plan):
-# high, one of the three levels the premium model lists (low, high, max). The
-# check keeps TOP_EFFORT; every other seat asks for config.SEAT_EFFORT.
+# high, one of the three levels the premium model lists (low, high, max). Before
+# that it asked for the owner's default of 2026-12-07, xhigh: "max" on run 5 (R1 on
+# kaylab) cost about three times as much ('$1.62' for the run). The check asks for
+# its own level (engine/compute_check.py CHECK_EFFORT); every other seat asks for
+# config.SEAT_EFFORT.
 PREMIUM_EFFORT = "high"
 
 
@@ -1152,7 +1148,7 @@ Original request:
         # three attempts (131,072, 3,278 then 108,009 completion tokens, '$1.25')
         # without writing an answer, two cut at length and one at a provider
         # error. Owner's instruction: keep the provider, ask for the model's
-        # top reasoning effort instead (TOP_EFFORT, above). Owner's ruling of
+        # top reasoning effort instead (then xhigh). Owner's ruling of
         # 2026-12-08 (the serving plan): the premium answer asks for high
         # (PREMIUM_EFFORT, above), and any other lead for xhigh, where nothing
         # was sent before.

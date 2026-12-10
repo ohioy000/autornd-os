@@ -2,7 +2,7 @@
 
 xhigh on every seat, but the progress judge at max and the premium answer at high,
 and the recompute samples with thinking off (the owner, later on 2026-12-08: a simple
-step that should not think long); the check keeps TOP_EFFORT, xhigh. The asks call and
+step that should not think long); the check asks for low (the owner, 2026-12-10). The asks call and
 the page reader are off again after the probe of 2026-12-08 (tests/test_176_review.py,
 tests/test_reader_tier.py). Research and the asks call have their ceilings
 raised with the effort, as do the page reader and the absence check: at xhigh
@@ -24,7 +24,8 @@ import pytest
 from autornd import config
 from autornd.config import SEAT_EFFORT, settings
 from autornd.engine import phases, progress
-from autornd.engine.phases import PREMIUM_EFFORT, TOP_EFFORT
+from autornd.engine.compute_check import CHECK_EFFORT
+from autornd.engine.phases import PREMIUM_EFFORT
 from autornd.engine.progress import JUDGE_EFFORT, PROGRESS_MAX_TOKENS
 from autornd.models.verdicts import TriageVerdict
 from autornd.routing import openrouter
@@ -52,7 +53,7 @@ class TestTheLevelsAreTheRuledOnes:
         assert SEAT_EFFORT == "xhigh"
         assert PREMIUM_EFFORT == "high"
         assert JUDGE_EFFORT == "max"
-        assert TOP_EFFORT == "xhigh"  # the check keeps it
+        assert CHECK_EFFORT == "low"  # the owner, 2026-12-10
 
     def test_the_raised_ceilings(self):
         from autornd.knowledge.absence import TERMS_MAX_TOKENS
@@ -102,7 +103,7 @@ class TestEachSeatSendsItsEffort:
         assert all(s.get("reasoning") is None for s in seen)
 
     async def test_the_progress_judge_sends_max_with_its_ceiling(self):
-        """Break-proof: put TOP_EFFORT back in judge_progress and this fails."""
+        """Break-proof: put SEAT_EFFORT back in judge_progress and this fails."""
         client, seen = _recording({"progress": True, "fixed": ["a"], "unchanged": []})
         round_ = {"iteration": 1, "summary": "s", "problems": ["p"]}
         await progress.judge_progress(client, "r", round_, {**round_, "iteration": 2})

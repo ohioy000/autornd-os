@@ -121,16 +121,18 @@ class TestTheWorkflowReviews:
 
 
 @pytest.mark.asyncio
-class TestTheTopEffort:
-    """The owner, 2026-12-07: both the premium answer and the check model ask
-    for the owner's default effort, xhigh, until further notice."""
+class TestTheCheckEffort:
+    """The owner, 2026-12-10: the check model asks for low in both its calls ("no
+    Max for frontier models, we will run neon on low"). Corrected from xhigh, the
+    owner's default of 2026-12-07, which these two tests pinned until the ruling
+    changed. Break-proof: put xhigh back in CHECK_EFFORT and both fail."""
 
-    async def test_the_review_asks_for_the_default_effort(self):
+    async def test_the_review_asks_for_low(self):
         client = Client({"flawed": False})
         await run_compute_review(client, "q", "a")
-        assert client.seen["reasoning"] == {"effort": "xhigh"}
+        assert client.seen["reasoning"] == {"effort": "low"}
 
-    async def test_the_program_check_asks_for_the_default_effort(self, monkeypatch):
+    async def test_the_program_check_asks_for_low(self, monkeypatch):
         client = Client({"claims": [], "script": "exit 2"})
 
         async def ran(script, seconds=None, memory_mb=None):
@@ -138,7 +140,7 @@ class TestTheTopEffort:
 
         monkeypatch.setattr(compute_check, "run_isolated", ran)
         await compute_check.run_compute_check(client, "q", "a")
-        assert client.seen["reasoning"] == {"effort": "xhigh"}
+        assert client.seen["reasoning"] == {"effort": "low"}
 
 
 def test_the_check_models_ceiling_is_its_own_and_above_the_plans():

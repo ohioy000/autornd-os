@@ -142,11 +142,12 @@ def tools_sentence(tools: list[str]) -> str:
             "search: " + "; ".join(tools))
 
 
-def _top_effort() -> str:
-    """The top reasoning effort (engine/phases.py, TOP_EFFORT), imported late:
-    phases imports this module's neighbours, and this module stays light."""
-    from autornd.engine.phases import TOP_EFFORT
-    return TOP_EFFORT
+# The reasoning effort the check model asks for, in both of its calls (the program
+# and the review). The owner, 2026-12-10, when the seat moved to a frontier model at
+# about five times the old model's rate: "no Max for frontier models, we will run
+# neon on low". Until then the seat asked for the owner's default of 2026-12-07,
+# xhigh. The tiers are low, high, xhigh and max; the owner decides any change.
+CHECK_EFFORT = "low"
 
 
 class CheckProgram(BaseModel):
@@ -375,8 +376,8 @@ async def run_compute_check(client, question: str, answer: str) -> tuple[dict, l
         # the default 16,384 tokens thinking about a long answer and returned no
         # text. The plan-sized ceiling is billed only when used.
         max_tokens=settings.compute_check_max_tokens,
-        # The owner, 2026-12-07: the check model reasons at its top effort.
-        reasoning={"effort": _top_effort()},
+        # The owner, 2026-12-10: low (CHECK_EFFORT, above).
+        reasoning={"effort": CHECK_EFFORT},
     )
     program = CheckProgram.model_validate(data)
     ran = await run_isolated(program.script)
@@ -470,8 +471,8 @@ async def run_compute_review(client, question: str, answer: str,
         schema=CheckReview,
         temperature=0.0,
         max_tokens=settings.compute_check_max_tokens,
-        # The owner, 2026-12-07: the check model reasons at its top effort.
-        reasoning={"effort": _top_effort()},
+        # The owner, 2026-12-10: low (CHECK_EFFORT, above).
+        reasoning={"effort": CHECK_EFFORT},
     )
     review = CheckReview.model_validate(data)
     # Failed only when it is flawed and names what: a flaw with nothing named

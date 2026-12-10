@@ -49,7 +49,8 @@ SERVING_POLICY_SETTINGS = (
 # The reasoning effort a seat asks for (owner's ruling of 2026-12-08, the serving
 # plan): xhigh on every seat, "chosen as the safest for price", but the progress
 # judge (max, engine/progress.py JUDGE_EFFORT) and the premium answer (high,
-# engine/phases.py PREMIUM_EFFORT); the check keeps TOP_EFFORT, and the recompute
+# engine/phases.py PREMIUM_EFFORT); the check asks for its own level (low since
+# 2026-12-10, engine/compute_check.py CHECK_EFFORT), and the recompute
 # samples send no reasoning option, so the model's own default decides (owner,
 # later on 2026-12-08: first thinking off, a simple step that should not think
 # long, then the default again after the probe; engine/phases.py run_recompute).
