@@ -391,6 +391,11 @@ class PhaseRunner:
         # readers: false makes no page-reader call in its lookup
         # (knowledge/research.py, readers_on); set back after, as above.
         reading = readers_on.set(bool(node.args.get("readers", True)))
+        # The owner, 2026-12-10: a context node with ranker: false makes no
+        # ranking call in its lookup (knowledge/context.py, ranker_on); set back
+        # after, as above.
+        from autornd.knowledge.context import ranker_on
+        ranking = ranker_on.set(bool(node.args.get("ranker", True)))
         try:
             async with self._switching("grounding", state):
                 self.context = await build_phase_context(
@@ -401,6 +406,7 @@ class PhaseRunner:
                     asks=asks,
                 )
         finally:
+            ranker_on.reset(ranking)
             readers_on.reset(reading)
             escape_formulas.reset(escaping)
         self.deferred_gaps = deferred

@@ -68,6 +68,12 @@ nodes:
       # workflow keeps its readers. escape_formulas above then has nothing to
       # act on, and stays as it is.
       readers: false
+      # The owner, 2026-12-10: no ranking call in this workflow's lookups. The
+      # page is self-contained, and the ranker billed the whole page once per
+      # candidate passage ('$0.063' to '$0.076' a run on P-pages of 3,000
+      # tokens); candidates keep embedding-distance order. Every other workflow
+      # keeps its ranker (knowledge/context.py, ranker_on).
+      ranker: false
 
   # ── decision switches, before the answer ─────────────────────────
   # The switch that reads the request alone: does it need a calculation
