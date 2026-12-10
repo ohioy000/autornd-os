@@ -7,6 +7,7 @@ Combines two sources:
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 from pathlib import Path
@@ -150,6 +151,18 @@ def _rank_tier() -> str | None:
 # hiccup turned into a guaranteed wasted call on every workflow for the life of
 # the process.
 _rerank_mode: str | None = None
+
+# The owner, 2026-12-10: the ranker is left out of the two mathematics workflows
+# and stays in the general harness. A mathematics page is self-contained ("use
+# only what is written here"), so the ranker there chose among earlier runs'
+# stored passages, and its bill grew with the store: the rerank API bills the
+# query once per candidate, and the query is the whole page, so P41's runs 29 to
+# 33 paid '$0.063' to '$0.076' each for one rerank call of 317,364 to 378,758
+# prompt tokens. A context node with ranker: false clears this for its own
+# lookup, which then keeps the candidates in embedding-distance order (the
+# fallback below, at no cost); the adapter sets it back after the node.
+ranker_on: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "ranker_on", default=True)
 
 
 def reset_rerank_mode() -> None:
@@ -534,7 +547,8 @@ async def rerank_chunks(
     global _rerank_mode
 
     tier = _rank_tier()
-    if client is None or tier is None or len(candidates) <= keep:
+    if (client is None or tier is None or not ranker_on.get()
+            or len(candidates) <= keep):
         return candidates[:keep]
 
     if _rerank_mode == "distance":

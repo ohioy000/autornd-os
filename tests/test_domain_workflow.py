@@ -157,7 +157,9 @@ class TestTheMathematicsWorkflow:
             if a.id == "context":
                 # Owner's ruling of 2026-12-07: its readers escape formulas.
                 # Owner's ruling of 2026-12-08 (the serving plan): no readers.
-                assert a.args == {**b.args, "escape_formulas": True, "readers": False}
+                # Owner's word of 2026-12-10: no ranker (tests/test_ranker_off.py).
+                assert a.args == {**b.args, "escape_formulas": True, "readers": False,
+                                  "ranker": False}
                 continue
             if a.id == "blocked_check":
                 # Owner's ruling of 2026-12-06: strict ask numbers.
